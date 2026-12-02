@@ -1,0 +1,236 @@
+import React,{useEffect,useState} from 'react';
+import {createRoot} from 'react-dom/client';
+import {Armchair,ArrowLeft,ArrowRight,BarChart3,ChefHat,CircleHelp,Clock3,CreditCard,Grid2X2,LogOut,Plus,ReceiptText,RefreshCw,Search,Send,Users,X} from 'lucide-react';
+import './style.css';
+
+const money = cents => new Intl.NumberFormat('es-MX',{style:'currency',currency:'MXN'}).format(cents/100);
+const status = {free:'Disponible',occupied:'Ocupada',ready:'Lista',draft:'Sin enviar',queued:'En cola',preparing:'En preparación',served:'Entregado'};
+const roles = {admin:'Administrador',mesero:'Mesero',cajero:'Cajero',cocina:'Cocina'};
+const methods = {efectivo:'Efectivo',tarjeta:'Tarjeta',transferencia:'Transferencia'};
+const nav = [
+  ['tables','Mesas',Grid2X2,['admin','mesero','cajero']],
+  ['kitchen','Cocina',ChefHat,['admin','cocina']],
+  ['cash','Caja',CreditCard,['admin','cajero']],
+  ['reports','Reportes',BarChart3,['admin','cajero']]
+];
+async function api(path,body,method=body===undefined?'GET':'POST') {
+  const result=await fetch('/api'+path,{method,headers:body===undefined?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
+  const data=await result.json();
+  if (!result.ok) {
+    if (result.status===401 && path!=='/login' && path!=='/me') window.dispatchEvent(new Event('session-expired'));
+    throw new Error(data.error);
+  }
+  return data;
+}
+function Logo(){return <div className="brand"><div className="brand-mark"><Armchair size={21}/></div><div>Mesa<span>PUNTO DE VENTA</span></div></div>}
+function Badge({state}){return <span className={'badge '+state}><i/>{status[state]}</span>}
+function Empty({icon:Icon=ReceiptText,title,detail}){return <div className="empty"><Icon size={27}/><strong>{title}</strong>{detail&&<span>{detail}</span>}</div>}
+function Dialog({title,onClose,children}){
+  useEffect(()=>{
+    const handler=e=>{if(e.key==='Escape') onClose()};
+    document.addEventListener('keydown',handler);
+    return ()=>document.removeEventListener('keydown',handler);
+  },[onClose]);
+  return <div className="backdrop" onClick={onClose}><section className="dialog" onClick={e=>e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}><div className="row between"><h2>{title}</h2><button className="icon" aria-label="Cerrar" onClick={onClose}><X size={20}/></button></div>{children}</section></div>;
+}
+function Login({onLogin}){
+  const [username,setUsername]=useState(''),[password,setPassword]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+  async function submit(e){
+    e.preventDefault(); setBusy(true);setError('');
+    try{onLogin(await api('/login',{username,password}));}catch(e){setError(e.message)}finally{setBusy(false)}
+  }
+  return <main className="login"><div className="login-cover"><Logo/><div><span className="eyebrow">OPERACIÓN DE RESTAURANTE</span><h1>Todo el servicio,<br/>en una sola mesa.</h1></div></div><div className="login-main"><form className="stack" onSubmit={submit}><h1>Iniciar sesión</h1><p className="muted">Accede a tu estación de trabajo.</p><label>Usuario<input autoComplete="username" required value={username} onChange={e=>setUsername(e.target.value)}/></label><label>Contraseña<input type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/></label>{error&&<p role="alert" className="error">{error}</p>}<button className="primary" disabled={busy}>Entrar <ArrowRight size={17}/></button></form></div></main>;
+}
+function useFeed(path,report,empty=[]){
+  const [data,setData]=useState(empty),[version,setVersion]=useState(0);
+  useEffect(()=>{
+    let active=true, request=0;
+    if(!path)return;
+    async function load(){
+      const id=++request;
+      try{const result=await api(path);if(active&&id===request)setData(result)}catch(e){if(active&&id===request)report(e.message)}
+    }
+    load();const timer=setInterval(load,4000);
+    return ()=>{active=false;clearInterval(timer)};
+  },[path,version,report]);
+  return [data,()=>setVersion(v=>v+1)];
+}
+function Tables({cash,user,report,onOpen}){
+  const [tables,refresh]=useFeed('/tables',report);
+  const [zone,setZone]=useState('Todas'),[search,setSearch]=useState(''),[pending,setPending]=useState(false);
+  const shown=tables.filter(t=>(!cash||t.order_id)&&(zone==='Todas'||zone===t.zone)&&t.name.toLowerCase().includes(search.toLowerCase()));
+  const counts=[['free','Disponibles'],['occupied','Ocupadas'],['ready','Listas']];
+  async function select(t){
+    setPending(true);
+    try{
+      const id=t.order_id || (await api('/tables/'+t.id+'/open',{})).id;
+      onOpen({...t,order_id:id});
+    }catch(e){report(e.message)}finally{setPending(false)}
+  }
+  return <>
+    <header className="page-head"><div><p className="eyebrow">{cash?'COBROS':'OPERACIÓN'}</p><h1>{cash?'Caja':'Mapa de mesas'}</h1><p>{cash?'Selecciona una cuenta abierta para registrar el cobro.':'Consulta el estado del salón y administra los pedidos.'}</p></div><button className="secondary" onClick={refresh}><RefreshCw size={16}/> Actualizar</button></header>
+    {!cash&&<div className="stats">
+      {counts.map(([key,label])=><div className="stat" key={key}><span className={'status-icon '+key}><Armchair size={21}/></span><div><span>{label}</span><strong>{tables.filter(t=>t.state===key).length}</strong></div></div>)}
+      <div className="stat"><span className="status-icon all"><Grid2X2 size={20}/></span><div><span>Total de mesas</span><strong>{tables.length}</strong></div></div>
+    </div>}
+    <section className="floor"><div className="floor-tools"><div className="tabs" aria-label="Zonas">{['Todas',...new Set(tables.map(t=>t.zone))].map(z=><button key={z} aria-pressed={zone===z} className={zone===z?'selected':''} onClick={()=>setZone(z)}>{z}</button>)}</div><label className="search"><Search size={17}/><input aria-label="Buscar mesa" placeholder="Buscar mesa…" value={search} onChange={e=>setSearch(e.target.value)}/></label></div>
+    {shown.length ? [...new Set(shown.map(t=>t.zone))].map(z=><div className="zone" key={z}><div className="zone-head"><h2>{z}</h2><span>{shown.filter(t=>t.zone===z).length} mesas</span></div><div className="table-grid">{shown.filter(t=>t.zone===z).map(t=><button className={'table-card '+t.state} key={t.id} disabled={pending||(!t.order_id&&user.role==='cajero')} onClick={()=>select(t)}><div className="row between"><span className="table-icon"><Armchair size={21}/></span><Badge state={t.state}/></div><strong>{t.name}</strong><div className="row between"><span className="row muted"><Users size={15}/>{t.seats} personas</span>{t.order_id?<b>{money(t.total)}</b>:<ArrowRight size={16} className="card-arrow"/>}</div></button>)}</div></div>):<Empty icon={Armchair} title={cash?'Sin cuentas para mostrar':'Sin mesas para mostrar'} detail="Cambia la zona o ajusta tu búsqueda."/>}</section>
+  </>;
+}
+function ProductDialog({product,onClose,add,busy}){
+  const [quantity,setQuantity]=useState(1),[modifiers,setModifiers]=useState([]),[note,setNote]=useState('');
+  return <Dialog title={product.name} onClose={onClose}><p className="muted">{money(product.price)} por unidad</p><form className="stack" onSubmit={e=>{e.preventDefault();add({productId:product.id,quantity:Number(quantity),modifiers,note})}}>
+    <label>Cantidad<input type="number" min="1" max="99" required value={quantity} onChange={e=>setQuantity(e.target.value)}/></label>
+    {product.modifiers.length>0&&<fieldset><legend>Modificadores</legend>{product.modifiers.map(m=><label className="check" key={m}><input type="checkbox" checked={modifiers.includes(m)} onChange={e=>setModifiers(e.target.checked?[...modifiers,m]:modifiers.filter(x=>x!==m))}/>{m}</label>)}</fieldset>}
+    <label>Notas para cocina<textarea maxLength={300} value={note} onChange={e=>setNote(e.target.value)} placeholder="Indicaciones especiales…"/></label>
+    <button disabled={busy} className="primary"><Plus size={17}/> Agregar al pedido</button>
+  </form></Dialog>;
+}
+function cents(value){
+  if(!/^\d{1,7}(\.\d{1,2})?$/.test(value))return NaN;
+  const [whole,fraction='']=value.split('.');
+  return Number(whole)*100+Number(fraction.padEnd(2,'0'));
+}
+const payment = (amount='')=>({id:crypto.randomUUID?.() || String(Math.random()),method:'efectivo',amount,tip:'0'});
+function Checkout({total,onClose,pay,busy}){
+  const [parts,setParts]=useState(()=>[payment((total/100).toFixed(2))]);
+  const actual=parts.map(p=>({method:p.method,amount:cents(p.amount),tip:cents(p.tip||'0')}));
+  const sum=actual.reduce((s,p)=>s+p.amount,0),tip=actual.reduce((s,p)=>s+p.tip,0);
+  const valid=sum===total&&actual.every(p=>p.amount>0&&p.amount<=100000000&&p.tip>=0&&p.tip<=100000000);
+  function change(id,key,value){setParts(parts.map(p=>p.id===id?{...p,[key]:value}:p))}
+  return <Dialog title="Registrar cobro" onClose={onClose}><p className="muted">Consumo {money(total)} · MXN</p><form className="stack" onSubmit={e=>{e.preventDefault();if(valid)pay(actual)}}>
+    {parts.map((p,i)=><div className="payment" key={p.id}><div className="row between"><strong>Pago {i+1}</strong>{parts.length>1&&<button type="button" className="icon" aria-label="Quitar pago" onClick={()=>setParts(parts.filter(x=>x.id!==p.id))}><X size={17}/></button>}</div><div className="payment-fields"><label>Método<select value={p.method} onChange={e=>change(p.id,'method',e.target.value)}>{Object.entries(methods).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><label>Importe<input inputMode="decimal" value={p.amount} required onChange={e=>change(p.id,'amount',e.target.value)}/></label><label>Propina<input inputMode="decimal" value={p.tip} onChange={e=>change(p.id,'tip',e.target.value)}/></label></div></div>)}
+    <button type="button" className="secondary" disabled={parts.length>=20||busy} onClick={()=>setParts([...parts,payment(sum<total?((total-sum)/100).toFixed(2):'')])}><Plus size={17}/> Agregar pago</button>
+    <div className="row between"><span>{Number.isFinite(sum)?(sum>total?'Excedente':'Pendiente'):'Importe inválido'}</span><strong>{Number.isFinite(sum)?money(Math.abs(total-sum)):'—'}</strong></div>
+    <button className="primary" disabled={!valid||busy}><CreditCard size={17}/> Confirmar {valid?money(total+tip):'cobro'}</button>
+  </form></Dialog>;
+}
+function Account({table,user,report,notify,onBack,cash}){
+  const path='/orders/'+table.order_id;
+  const editing=user.role==='mesero'||user.role==='admin';
+  const canPay=user.role==='cajero'||user.role==='admin';
+  const [order,refresh]=useFeed(path,report,null);
+  const [products]=useFeed(editing&&!cash?'/products':null,report);
+  const [category,setCategory]=useState('Todos'),[product,setProduct]=useState(null),[paying,setPaying]=useState(false),[busy,setBusy]=useState(false);
+  async function act(operation,onSuccess=refresh){
+    setBusy(true);
+    try{const result=await operation();onSuccess(result)}catch(e){report(e.message);refresh()}finally{setBusy(false)}
+  }
+  if(!order)return <><button className="secondary" onClick={onBack}><ArrowLeft size={16}/> Volver</button><p>Cargando cuenta…</p></>;
+  const total=order.items.reduce((s,i)=>s+i.price*i.quantity,0),drafts=order.items.some(i=>i.state==='draft'),open=order.status==='open';
+  return <>
+    <button className="back-link" onClick={onBack}><ArrowLeft size={17}/> {cash?'Volver a caja':'Volver a mesas'}</button>
+    <header className="page-head"><div><p className="eyebrow">{table.zone}</p><h1>{table.name}</h1><p>Cuenta #{order.id} · {open?'Abierta':'Cobrada'}</p></div>{open&&editing&&!order.items.length&&<button className="secondary" disabled={busy} onClick={()=>act(()=>api(path,undefined,'DELETE'),onBack)}>Liberar mesa</button>}</header>
+    <div className={'account '+(editing&&!cash&&open?'split':'')}>
+      {editing&&!cash&&open&&<section className="panel"><h2>Menú</h2><div className="tabs">{['Todos',...new Set(products.map(p=>p.category))].map(c=><button key={c} className={category===c?'selected':''} onClick={()=>setCategory(c)}>{c}</button>)}</div><div className="menu-grid">{products.filter(p=>category==='Todos'||p.category===category).map(p=><button key={p.id} className="menu-card" onClick={()=>setProduct(p)}><span>{p.category}</span><strong>{p.name}</strong><div className="row between"><b>{money(p.price)}</b><Plus size={18}/></div></button>)}</div></section>}
+      <section className="panel"><h2>Pedido</h2>
+        {!order.items.length&&<Empty title="La cuenta está vacía"/>}
+        {order.items.map(i=><div className="line" key={i.id}><div className="row between"><strong>{i.quantity} × {i.name}</strong><b>{money(i.price*i.quantity)}</b></div>{i.modifiers.length>0&&<p>{i.modifiers.join(' · ')}</p>}{i.note&&<p>{i.note}</p>}<div className="row between"><Badge state={i.state}/>{open&&editing&&i.state==='draft'&&<button disabled={busy} className="icon" aria-label={'Quitar '+i.name} onClick={()=>act(()=>api(path+'/items/'+i.id,undefined,'DELETE'))}><X size={17}/></button>}{editing&&i.state==='ready'&&<button disabled={busy} className="secondary" onClick={()=>act(()=>api('/items/'+i.id+'/state',{state:'served'}))}>Entregado</button>}</div></div>)}
+        <div className="total row between"><strong>Total</strong><strong>{money(total)}</strong></div>
+        {open&&editing&&drafts&&<button disabled={busy} className="primary full" onClick={()=>act(()=>api(path+'/send',{}),()=>{refresh();notify('Pedido enviado a cocina.')})}><Send size={16}/> Enviar a cocina</button>}
+        {open&&canPay&&<button disabled={busy||!order.items.length||drafts} className="secondary full" onClick={()=>setPaying(true)}><CreditCard size={17}/> Cobrar cuenta</button>}
+      </section>
+    </div>
+    {product&&<ProductDialog product={product} busy={busy} onClose={()=>{if(!busy)setProduct(null)}} add={item=>act(()=>api(path+'/items',item),()=>{setProduct(null);refresh()})}/>}
+    {paying&&<Checkout total={total} busy={busy} onClose={()=>{if(!busy)setPaying(false)}} pay={payments=>act(()=>api(path+'/pay',{payments}),result=>{notify('Cuenta #'+result.id+' cobrada · '+money(result.total+result.tip));onBack()})}/>}
+  </>;
+}
+function Kitchen({report}){
+  const [items,refresh]=useFeed('/kitchen',report);
+  const [busy,setBusy]=useState(false);
+  async function move(id,state){
+    setBusy(true);try{await api('/items/'+id+'/state',{state})}catch(e){report(e.message)}finally{setBusy(false);refresh()}
+  }
+  return <><header className="page-head"><div><p className="eyebrow">PRODUCCIÓN</p><h1>Pantalla de cocina</h1><p>Sigue las comandas desde la preparación hasta la entrega.</p></div><button className="secondary" onClick={refresh}><RefreshCw size={16}/> Actualizar</button></header>
+    <div className="kitchen-grid">{[['queued','Por preparar','preparing','Iniciar preparación'],['preparing','En preparación','ready','Marcar listo'],['ready','Listos para entregar','served','Marcar entregado']].map(([key,title,next,label])=>{
+      const list=items.filter(i=>i.state===key);
+      const groups=new Map();
+      for(const item of list){
+        if(!groups.has(item.order_id))groups.set(item.order_id,[]);
+        groups.get(item.order_id).push(item);
+      }
+      return <section className="panel" key={key}><div className="row between"><h2>{title}</h2><span className="count">{list.length}</span></div>{!list.length&&<Empty icon={ChefHat} title="Sin partidas"/>}
+      {[...groups].map(([id,group])=><article className="ticket" key={id}><div className="row between"><strong>{group[0].table_name}</strong><span className="muted">#{id}</span></div>{group.map(i=><div className="line" key={i.id}><strong>{i.quantity} × {i.name}</strong>{i.modifiers.length>0&&<p>{i.modifiers.join(' · ')}</p>}{i.note&&<p>{i.note}</p>}<small className="row muted"><Clock3 size={14}/>{new Date(i.sent_at.replace(' ','T')+'Z').toLocaleTimeString('es-MX',{hour:'2-digit',minute:'2-digit'})}</small><button disabled={busy} className="secondary full" onClick={()=>move(i.id,next)}>{label}</button></div>)}</article>)}</section>;
+    })}</div></>;
+}
+function localDay(date){return [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-')}
+function StaffActivity({activity}){
+  return <section className="panel staff-activity">
+    <h2>Actividad por usuario</h2>
+    <div className="account split">
+      <section>
+        <h3>Aperturas por usuario</h3>
+        {activity.openedBy.length===0&&<Empty title="Sin aperturas en el periodo"/>}
+        {activity.openedBy.map(user=><div className="line" key={user.username}>
+          <div className="row between"><strong>{user.name} · @{user.username}</strong><b>{user.orders}</b></div>
+          <p>{roles[user.role]}</p>
+        </div>)}
+      </section>
+      <section>
+        <h3>Cobros por usuario</h3>
+        {activity.paidBy.length===0&&<Empty title="Sin cobros en el periodo"/>}
+        {activity.paidBy.map(user=><div className="line" key={user.username ?? ''}>
+          <div className="row between"><strong>{user.username ? user.name+' · @'+user.username : 'Sin cajero registrado'}</strong><b>{money(user.sales)}</b></div>
+          <p>{user.orders} {user.orders===1?'cobro':'cobros'} · Propinas {money(user.tips)}</p>
+        </div>)}
+      </section>
+    </div>
+    <section className="staff-openings">
+      <h3>Detalle de aperturas</h3>
+      {activity.opened.length===0&&<Empty title="Sin aperturas en el periodo"/>}
+      {activity.opened.map(order=><div className="line" key={order.id}>
+        <div className="row between"><strong>#{order.id} · {order.table_name}</strong><b>@{order.username}</b></div>
+        <p>{new Date(order.created_at.replace(' ','T')+'Z').toLocaleString('es-MX')} · {order.status==='paid'?'Cobrada':'Abierta'}</p>
+      </div>)}
+    </section>
+  </section>;
+}
+function Reports({report}){
+  const [from,setFrom]=useState(()=>localDay(new Date())),[to,setTo]=useState(from);
+  const valid=from&&to&&from<=to;
+  let path=null;
+  if(valid){
+    const start=new Date(from+'T00:00:00'),end=new Date(to+'T00:00:00');
+    end.setDate(end.getDate()+1);
+    path='/reports?'+new URLSearchParams({from:start.toISOString(),to:end.toISOString()});
+  }
+  const [data,refresh]=useFeed(path,report,null);
+  return <><header className="page-head"><div><p className="eyebrow">RESULTADOS</p><h1>Reportes de ventas</h1><p>Consulta ventas cobradas, propinas y métodos de pago.</p></div><button className="secondary" disabled={!valid} onClick={refresh}><RefreshCw size={16}/> Actualizar</button></header>
+  <div className="filters panel"><label>Desde<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>Hasta<input type="date" value={to} min={from} onChange={e=>setTo(e.target.value)}/></label></div>
+  {!valid&&<p className="error">Selecciona un rango válido.</p>}
+  {valid&&data&&<><div className="stats report-stats">{[['Ventas',money(data.summary.sales),BarChart3],['Propinas',money(data.summary.tips),CreditCard],['Cuentas cobradas',data.summary.orders,ReceiptText]].map(([label,value,Icon])=><div className="stat" key={label}><span className="status-icon free"><Icon size={20}/></span><div><span>{label}</span><strong>{value}</strong></div></div>)}</div>
+    <div className="account split"><section className="panel"><h2>Ventas por método</h2>{data.methods.length?data.methods.map(m=><div key={m.method} className="line"><div className="row between"><strong>{methods[m.method]}</strong><b>{money(m.sales)}</b></div><p>Propinas {money(m.tips)}</p></div>):<Empty title="Sin pagos en el periodo"/>}</section>
+    <section className="panel"><h2>Cuentas cobradas</h2>{data.tickets.length?data.tickets.map(t=><div className="line" key={t.id}><div className="row between"><strong>#{t.id} · {t.name}</strong><b>{money(t.sales)}</b></div><p>{new Date(t.paid_at.replace(' ','T')+'Z').toLocaleString('es-MX')} · Propina {money(t.tips)}</p>{data.activity&&<p>Abrió @{t.opened_by} · {t.paid_by?'Cobró @'+t.paid_by:'Sin cajero registrado'}</p>}</div>):<Empty title="Sin cuentas en el periodo"/>}</section></div>
+    {data.activity&&<StaffActivity activity={data.activity}/>}
+  </>}
+  </>;
+}
+function App(){
+  const [user,setUser]=useState(undefined),[view,setView]=useState('tables'),[table,setTable]=useState(null),[toast,setToast]=useState(null),[help,setHelp]=useState(false);
+  const [now,setNow]=useState(()=>new Date());
+  function signIn(value){setUser(value);setView(value.role==='cocina'?'kitchen':'tables');setTable(null);setToast(null)}
+  useEffect(()=>{
+    api('/me').then(signIn).catch(()=>setUser(null));
+    const expired=()=>{setUser(null);setHelp(false);setTable(null)};
+    window.addEventListener('session-expired',expired);
+    const clock=setInterval(()=>setNow(new Date()),30000);
+    return ()=>{clearInterval(clock);window.removeEventListener('session-expired',expired)};
+  },[]);
+  useEffect(()=>{if(!toast)return;const timer=setTimeout(()=>setToast(null),5000);return()=>clearTimeout(timer)},[toast]);
+  const report=React.useCallback(message=>setToast({message,error:true}),[]);
+  const notify=message=>setToast({message,error:false});
+  if(user===undefined)return <main className="loading">Cargando Mesa POS…</main>;
+  if(!user)return <Login onLogin={signIn}/>;
+  async function logout(){try{await api('/logout',{});setUser(null);setHelp(false)}catch(e){report(e.message)}}
+  return <div className="shell"><aside className="sidebar"><Logo/><div className="side-section">GENERAL</div><nav aria-label="Principal">{nav.filter(([, , ,allowed])=>allowed.includes(user.role)).map(([key,label,Icon])=><button key={key} aria-label={label} className={key===view?'active':''} aria-current={key===view?'page':undefined} onClick={()=>{setView(key);setTable(null)}}><Icon size={19}/><span>{label}</span></button>)}</nav><div className="side-footer"><button aria-label="Ayuda" onClick={()=>setHelp(true)}><CircleHelp size={18}/><span>Ayuda</span></button><button aria-label="Cerrar sesión" onClick={logout}><LogOut size={18}/><span>Cerrar sesión</span></button></div></aside>
+    <div className="workspace"><div className="topbar"><div className="row top-date"><Clock3 size={16}/><span>{now.toLocaleDateString('es-MX',{weekday:'long',day:'numeric',month:'long'})}</span></div><div className="row profile"><div className="avatar">{user.name.slice(0,1)}</div><div><strong>{user.name}</strong><small>{roles[user.role]}</small></div></div></div>
+    <main className="content">
+      {(view==='tables'||view==='cash')&&(table?<Account key={table.order_id} table={table} user={user} cash={view==='cash'} report={report} notify={notify} onBack={()=>setTable(null)}/>:<Tables key={view} cash={view==='cash'} user={user} report={report} onOpen={setTable}/>)}
+      {view==='kitchen'&&<Kitchen report={report}/>}
+      {view==='reports'&&<Reports report={report}/>}
+    </main></div>
+    {toast&&<div role={toast.error?'alert':'status'} className={'toast '+(toast.error?'error':'')}>{toast.message}<button className="icon" aria-label="Cerrar aviso" onClick={()=>setToast(null)}><X size={16}/></button></div>}
+    {help&&<Dialog title="Ayuda de Mesa POS" onClose={()=>setHelp(false)}><p className="muted">Las opciones dependen de tu rol.</p><ul className="help-list">{(user.role==='admin'||user.role==='mesero')&&<li>Abre una mesa, agrega productos y envía el pedido a cocina.</li>}{(user.role==='admin'||user.role==='cocina')&&<li>Actualiza el estado de las partidas conforme avanza la preparación.</li>}{(user.role==='admin'||user.role==='cajero')&&<li>Selecciona una cuenta en Caja, registra uno o varios pagos y consulta las ventas en Reportes.</li>}</ul></Dialog>}
+  </div>;
+}
+createRoot(document.getElementById('root')).render(<App/>);

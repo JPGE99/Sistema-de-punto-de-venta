@@ -1,0 +1,76 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
+
+let server, base;
+before(async () => {
+  const socket = createServer().listen(0,'127.0.0.1');
+  await once(socket,'listening');
+  const {port} = socket.address();
+  await new Promise(resolve=>socket.close(resolve));
+  base='http://127.0.0.1:'+port+'/api';
+  server=spawn(process.execPath,['server.js'],{env:{...process.env,PORT:String(port),HOST:'127.0.0.1',POS_DB:':memory:',POS_MODE:'demo',POS_STATIC:'1'},stdio:['ignore','pipe','inherit']});
+  await Promise.race([
+    once(server.stdout,'data'),
+    once(server,'exit').then(([code])=>{throw new Error('El servidor terminó con código '+code)})
+  ]);
+});
+after(async () => {
+  if(server && server.exitCode===null) { const closed=once(server,'exit');server.kill();await closed; }
+});
+async function request(path,{cookie,body,method=body===undefined?'GET':'POST'}={}) {
+  const res=await fetch(base+path,{method,headers:{...(cookie?{Cookie:cookie}:{}),...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
+  return {status:res.status,data:await res.json(),cookie:res.headers.get('set-cookie')?.split(';')[0]};
+}
+async function login(username) {
+  const result=await request('/login',{body:{username,password:'Mesa2026!'}});
+  assert.equal(result.status,200);
+  return result.cookie;
+}
+
+test('Mesa, comanda, cocina, cobro mixto y reporte con permisos por rol',async()=>{
+  assert.equal((await request('/tables')).status,401);
+  const mesero=await login('mesero'), cocina=await login('cocina'), cajero=await login('cajero'), admin=await login('admin');
+  assert.equal((await request('/tables',{cookie:cocina})).status,403);
+  assert.equal((await request('/kitchen',{cookie:admin})).status,200);
+  const opened=await Promise.all([1,2].map(()=>request('/tables/1/open',{cookie:mesero,body:{}})));
+  assert.equal(opened[0].data.id,opened[1].data.id);
+  const order='/orders/'+opened[0].data.id;
+  const added=await request(order+'/items',{cookie:mesero,body:{productId:1,quantity:2,modifiers:['Sin cebolla'],note:'Servir aparte'}});
+  assert.equal(added.status,200);
+  assert.equal((await request(order+'/pay',{cookie:mesero,body:{}})).status,403);
+  assert.equal((await request(order+'/pay',{cookie:cajero,body:{}})).status,400);
+  assert.equal((await request(order+'/send',{cookie:mesero,body:{}})).status,200);
+  const queue=await request('/kitchen',{cookie:cocina});
+  assert.equal(queue.data[0].state,'queued');
+  assert.equal(queue.data[0].note,'Servir aparte');
+  assert.deepEqual(queue.data[0].modifiers,['Sin cebolla']);
+  const item='/items/'+queue.data[0].id+'/state';
+  assert.equal((await request(item,{cookie:cocina,body:{state:'ready'}})).status,409);
+  for (const state of ['preparing','ready']) assert.equal((await request(item,{cookie:cocina,body:{state}})).status,200);
+  assert.equal((await request('/tables',{cookie:mesero})).data[0].state,'ready');
+  assert.equal((await request(item,{cookie:mesero,body:{state:'served'}})).status,200);
+  const payments=[{method:'efectivo',amount:10000,tip:0},{method:'tarjeta',amount:15000,tip:2800}];
+  assert.equal((await request(order+'/pay',{cookie:cajero,body:{payments:payments.slice(0,1)}})).status,400);
+  const receipts=await Promise.all([1,2].map(()=>request(order+'/pay',{cookie:cajero,body:{payments}})));
+  assert.deepEqual(receipts.map(r=>r.status).sort(),[200,409]);
+  assert.equal(receipts.find(r=>r.status===200).data.tip,2800);
+  assert.equal((await request('/tables',{cookie:mesero})).data[0].state,'free');
+  const dates=new URLSearchParams({from:new Date(Date.now()-86400000).toISOString(),to:new Date(Date.now()+86400000).toISOString()});
+  const report=await request('/reports?'+dates,{cookie:cajero});
+  assert.deepEqual(report.data.summary,{orders:1,sales:25000,tips:2800});
+  assert.equal(report.data.methods.length,2);
+  assert.equal(report.data.tickets.length,1);
+  assert.equal(report.data.activity,undefined);
+  assert.equal(report.data.tickets[0].paid_by,undefined);
+  const adminReport=await request('/reports?'+dates,{cookie:admin});
+  assert.equal(adminReport.data.tickets[0].opened_by,'mesero');
+  assert.equal(adminReport.data.tickets[0].paid_by,'cajero');
+  assert.equal(adminReport.data.activity.opened[0].table_name,'Mesa 01');
+  assert.equal(adminReport.data.activity.openedBy[0].orders,1);
+  assert.deepEqual(adminReport.data.activity.paidBy,[{username:'cajero',name:'Cajero',role:'cajero',orders:1,sales:25000,tips:2800}]);
+  await request('/logout',{cookie:mesero,body:{}});
+  assert.equal((await request('/me',{cookie:mesero})).status,401);
+});

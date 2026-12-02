@@ -1,0 +1,211 @@
+import express from 'express';
+import { DatabaseSync } from 'node:sqlite';
+import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
+import { derive, hashPassword } from './passwords.js';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+const app = express();
+mkdirSync('data', { recursive: true });
+const db = new DatabaseSync(process.env.POS_DB || 'data/pos.sqlite');
+db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
+db.exec(readFileSync('schema.sql', 'utf8'));
+const get = (sql, ...args) => db.prepare(sql).get(...args);
+const all = (sql, ...args) => db.prepare(sql).all(...args);
+const run = (sql, ...args) => db.prepare(sql).run(...args);
+function tx(fn) {
+  db.exec('BEGIN IMMEDIATE');
+  try { const value = fn(); db.exec('COMMIT'); return value; }
+  catch (error) { db.exec('ROLLBACK'); throw error; }
+}
+const hash = token => createHash('sha256').update(token).digest('hex');
+const demo = process.env.POS_MODE !== 'production';
+tx(() => {
+  if (!all('PRAGMA table_info(orders)').some(column=>column.name==='paid_by')) {
+    db.exec('ALTER TABLE orders ADD COLUMN paid_by INTEGER REFERENCES users');
+  }
+});
+tx(() => {
+  for (const [username, name] of [['admin','Administrador'],['mesero','Mesero'],['cajero','Cajero'],['cocina','Cocina']]) {
+    if (get('SELECT id FROM users WHERE username=?', username)) continue;
+    const password = process.env['POS_PASSWORD_' + username.toUpperCase()] || (demo ? 'Mesa2026!' : '');
+    if (password.length < 12 && !demo) throw new Error('Configura una contraseña de 12 caracteres para ' + username);
+    run('INSERT INTO users(username,name,role,password) VALUES(?,?,?,?)', username, name, username, hashPassword(password));
+  }
+  for (let id=1; id<=12; id++) {
+    run('INSERT OR IGNORE INTO dining_tables VALUES(?,?,?,?)', id, 'Mesa '+String(id).padStart(2,'0'), id<=8?'Salón principal':'Terraza', [2,4,4,6][(id-1)%4]);
+  }
+  const menu = [
+    ['Guacamole de la casa','Entradas',12500,['Sin cebolla','Extra totopos']],
+    ['Tostadas de atún','Entradas',16500,['Sin picante','Sin ajonjolí']],
+    ['Tacos de arrachera','Platos fuertes',19800,['Sin cebolla','Sin cilantro','Salsa aparte']],
+    ['Hamburguesa de la casa','Platos fuertes',18900,['Sin queso','Sin cebolla','Salsa aparte']],
+    ['Ensalada de temporada','Platos fuertes',15500,['Sin queso','Aderezo aparte']],
+    ['Limonada mineral','Bebidas',6500,['Sin hielo','Sin azúcar']],
+    ['Agua de jamaica','Bebidas',5500,['Sin hielo','Sin azúcar']],
+    ['Flan de vainilla','Postres',8500,['Sin caramelo']]
+  ];
+  menu.forEach(([name,category,price,mods],index) => run('INSERT OR IGNORE INTO products VALUES(?,?,?,?,?)',index+1,name,category,price,JSON.stringify(mods)));
+});
+
+app.use('/api', express.json({limit:'32kb'}));
+const cookieName = demo ? 'mesa_session' : '__Host-mesa_session';
+const tokenFrom = req => req.headers.cookie?.split(';').map(s=>s.trim()).find(s=>s.startsWith(cookieName+'='))?.split('=')[1] || '';
+const cookieOptions = {httpOnly:true, sameSite:'strict', secure:!demo, path:'/'};
+const fail = (status, message) => { throw Object.assign(new Error(message), {status}); };
+const check = (condition, message) => { if (!condition) fail(400,message); };
+const attempts = new Map();
+app.post('/api/login', (req,res) => {
+  const {username,password} = req.body || {};
+  check(typeof username==='string' && username.length<=60 && typeof password==='string' && password.length<=200,'Credenciales inválidas.');
+  const now = Date.now();
+  for (const [key, entry] of attempts) if (entry.until <= now) attempts.delete(key);
+  const entry = attempts.get(req.ip) || {count:0,until:now+60000};
+  if (entry.count>=12) fail(429,'Demasiados intentos. Intenta de nuevo en un minuto.');
+  entry.count++; attempts.set(req.ip,entry);
+  const user = get('SELECT * FROM users WHERE username=?',username.trim().toLowerCase());
+  const [salt,expected] = user ? user.password.split(':') : ['invalid', '0'.repeat(128)];
+  if (!timingSafeEqual(derive(password,salt),Buffer.from(expected,'hex')) || !user) fail(401,'Usuario o contraseña incorrectos.');
+  const token = randomBytes(32).toString('hex');
+  run('DELETE FROM sessions WHERE expires<=? OR token=?',now,hash(tokenFrom(req)));
+  run('INSERT INTO sessions VALUES(?,?,?)',hash(token),user.id,now+12*3600000);
+  res.cookie(cookieName,token,{...cookieOptions,maxAge:12*3600000}).json({name:user.name,role:user.role});
+});
+app.use('/api',(req,res,next) => {
+  req.user=get('SELECT u.id,u.name,u.role FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=? AND s.expires>?',hash(tokenFrom(req)),Date.now());
+  if (!req.user) return res.status(401).json({error:'Inicia sesión para continuar.'});
+  next();
+});
+const permit = (...roles) => (req,res,next) => {
+  if (req.user.role!=='admin' && !roles.includes(req.user.role)) fail(403,'Tu rol no tiene permiso para esta acción.');
+  next();
+};
+const openOrder = id => {
+  const order=get("SELECT * FROM orders WHERE id=? AND status='open'",id);
+  if (!order) fail(409,'La cuenta ya no está abierta.');
+  return order;
+};
+const orderItems = id => all('SELECT * FROM items WHERE order_id=? ORDER BY id',id).map(item=>({...item,modifiers:JSON.parse(item.modifiers)}));
+app.get('/api/me',(req,res)=>res.json(req.user));
+app.post('/api/logout',(req,res)=>{
+  run('DELETE FROM sessions WHERE token=?',hash(tokenFrom(req)));
+  res.clearCookie(cookieName,cookieOptions).json({});
+});
+app.get('/api/tables',permit('mesero','cajero'),(req,res)=>res.json(all(`
+SELECT t.*,o.id AS order_id, COALESCE(SUM(i.price*i.quantity),0) AS total,
+CASE WHEN COUNT(i.id)>0 AND SUM(i.state IN ('ready','served'))=COUNT(i.id) THEN 'ready'
+WHEN o.id IS NOT NULL THEN 'occupied' ELSE 'free' END AS state
+FROM dining_tables t LEFT JOIN orders o ON t.id=o.table_id AND o.status='open'
+LEFT JOIN items i ON i.order_id=o.id GROUP BY t.id ORDER BY t.id`)));
+app.get('/api/products',permit('mesero'),(req,res)=>res.json(all('SELECT * FROM products ORDER BY id').map(p=>({...p,modifiers:JSON.parse(p.modifiers)}))));
+app.post('/api/tables/:id/open',permit('mesero'),(req,res)=>res.json(tx(()=>{
+  const table=get('SELECT id FROM dining_tables WHERE id=?',req.params.id);
+  if (!table) fail(404,'Mesa inexistente.');
+  return get("SELECT id FROM orders WHERE table_id=? AND status='open'",table.id) ||
+    {id:Number(run('INSERT INTO orders(table_id,user_id) VALUES(?,?)',table.id,req.user.id).lastInsertRowid)};
+})));
+app.get('/api/orders/:id',permit('mesero','cajero'),(req,res)=>{
+  const order=get('SELECT * FROM orders WHERE id=?',req.params.id);
+  if (!order) fail(404,'Cuenta inexistente.');
+  res.json({...order,items:orderItems(order.id)});
+});
+app.post('/api/orders/:id/items',permit('mesero'),(req,res)=>res.json(tx(()=>{
+  const order=openOrder(req.params.id);
+  const {productId,quantity,modifiers,note}=req.body || {};
+  check(Number.isInteger(productId),'Producto inválido.');
+  const product=get('SELECT * FROM products WHERE id=?',productId);
+  check(product && Number.isInteger(quantity) && quantity>=1 && quantity<=99,'Producto o cantidad inválidos.');
+  const options=JSON.parse(product.modifiers);
+  check(Array.isArray(modifiers) && modifiers.every(m=>options.includes(m)) && typeof note==='string' && note.length<=300,'Modificadores o nota inválidos.');
+  run('INSERT INTO items(order_id,product_id,name,price,quantity,modifiers,note) VALUES(?,?,?,?,?,?,?)',order.id,product.id,product.name,product.price,quantity,JSON.stringify([...new Set(modifiers)]),note.trim());
+  return {items:orderItems(order.id)};
+})));
+app.delete('/api/orders/:id/items/:item',permit('mesero'),(req,res)=>res.json(tx(()=>{
+  const order=openOrder(req.params.id);
+  if (!run("DELETE FROM items WHERE id=? AND order_id=? AND state='draft'",req.params.item,order.id).changes) fail(409,'Solo puedes quitar líneas pendientes de envío.');
+  return {items:orderItems(order.id)};
+})));
+app.delete('/api/orders/:id',permit('mesero'),(req,res)=>res.json(tx(()=>{
+  const order=openOrder(req.params.id);
+  if (get('SELECT id FROM items WHERE order_id=?',order.id)) fail(409,'La cuenta debe estar vacía.');
+  run('DELETE FROM orders WHERE id=?',order.id);
+  return {};
+})));
+app.post('/api/orders/:id/send',permit('mesero'),(req,res)=>res.json(tx(()=>{
+  const order=openOrder(req.params.id);
+  run("UPDATE items SET state='queued',sent_at=CURRENT_TIMESTAMP WHERE order_id=? AND state='draft'",order.id);
+  return {items:orderItems(order.id)};
+})));
+app.get('/api/kitchen',permit('cocina'),(req,res)=>{
+  res.json(all(`SELECT i.*,t.name AS table_name FROM items i JOIN orders o ON o.id=i.order_id
+  JOIN dining_tables t ON t.id=o.table_id WHERE i.state IN ('queued','preparing','ready')
+  ORDER BY i.sent_at,i.id`).map(i=>({...i,modifiers:JSON.parse(i.modifiers)})));
+});
+app.post('/api/items/:id/state',permit('cocina','mesero'),(req,res)=>{
+  const state=req.body?.state;
+  const previous={preparing:'queued',ready:'preparing',served:'ready'}[state];
+  check(['preparing','ready','served'].includes(state),'Estado inválido.');
+  if (req.user.role==='mesero' && state!=='served') fail(403,'Solo cocina puede actualizar la preparación.');
+  if (!run('UPDATE items SET state=? WHERE id=? AND state=?',state,req.params.id,previous).changes) fail(409,'La partida ya cambió de estado.');
+  res.json({});
+});
+app.post('/api/orders/:id/pay',permit('cajero'),(req,res)=>res.json(tx(()=>{
+  const current=get('SELECT * FROM orders WHERE id=?',req.params.id);
+  if (current?.status==='paid') fail(409,'La cuenta ya está cobrada.');
+  const order=openOrder(req.params.id);
+  const items=orderItems(order.id);
+  check(items.length && items.every(i=>i.state!=='draft'),'Envía todos los productos a cocina antes de cobrar.');
+  const total=items.reduce((sum,i)=>sum+i.price*i.quantity,0);
+  const payments=req.body?.payments;
+  const money = value => Number.isSafeInteger(value) && value>=0 && value<=100000000;
+  check(Array.isArray(payments) && payments.length>0 && payments.length<=20 && payments.every(p=>p && ['efectivo','tarjeta','transferencia'].includes(p.method) && money(p.amount) && p.amount>0 && money(p.tip)),'Pagos inválidos.');
+  check(payments.reduce((sum,p)=>sum+p.amount,0)===total,'Los importes deben cubrir el total exacto.');
+  for (const p of payments) run('INSERT INTO payments(order_id,method,amount,tip) VALUES(?,?,?,?)',order.id,p.method,p.amount,p.tip);
+  run("UPDATE orders SET status='paid',paid_at=CURRENT_TIMESTAMP,paid_by=? WHERE id=?",req.user.id,order.id);
+  return {id:order.id,total,tip:payments.reduce((sum,p)=>sum+p.tip,0)};
+})));
+app.get('/api/reports',permit('cajero'),(req,res)=>{
+  const {from,to}=req.query;
+  const date = value => typeof value==='string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) && Number.isFinite(Date.parse(value));
+  check(date(from) && date(to) && from<to,'Rango de fechas inválido.');
+  const bounds=[from.slice(0,19).replace('T',' '),to.slice(0,19).replace('T',' ')];
+  const range="o.status='paid' AND o.paid_at>=? AND o.paid_at<?";
+  const summary=get(`SELECT COUNT(DISTINCT o.id) AS orders,COALESCE(SUM(p.amount),0) AS sales,COALESCE(SUM(p.tip),0) AS tips FROM orders o JOIN payments p ON p.order_id=o.id WHERE ${range}`,...bounds);
+  const methods=all(`SELECT method,SUM(amount) AS sales,SUM(tip) AS tips FROM orders o JOIN payments p ON p.order_id=o.id WHERE ${range} GROUP BY method`,...bounds);
+  const tickets=all(`SELECT o.id,o.paid_at,t.name,SUM(p.amount) AS sales,SUM(p.tip) AS tips FROM orders o JOIN payments p ON p.order_id=o.id JOIN dining_tables t ON t.id=o.table_id WHERE ${range} GROUP BY o.id ORDER BY o.paid_at DESC,o.id DESC`,...bounds);
+  const result={summary,methods,tickets};
+  if (req.user.role==='admin') {
+    const opened=all(`SELECT o.id,o.created_at,o.status,t.name AS table_name,u.username,u.name,u.role
+      FROM orders o JOIN dining_tables t ON t.id=o.table_id JOIN users u ON u.id=o.user_id
+      WHERE o.created_at>=? AND o.created_at<? ORDER BY o.created_at DESC,o.id DESC`,...bounds);
+    const openedBy=all(`SELECT u.username,u.name,u.role,COUNT(*) AS orders
+      FROM orders o JOIN users u ON u.id=o.user_id
+      WHERE o.created_at>=? AND o.created_at<? GROUP BY u.id ORDER BY orders DESC,u.username`,...bounds);
+    const paidBy=all(`SELECT u.username,u.name,u.role,COUNT(DISTINCT o.id) AS orders,
+      SUM(p.amount) AS sales,SUM(p.tip) AS tips FROM orders o JOIN payments p ON p.order_id=o.id
+      LEFT JOIN users u ON u.id=o.paid_by WHERE ${range} GROUP BY u.id ORDER BY sales DESC,u.username`,...bounds);
+    const attribution=all(`SELECT o.id,opener.username AS opened_by,cashier.username AS paid_by
+      FROM orders o JOIN users opener ON opener.id=o.user_id
+      LEFT JOIN users cashier ON cashier.id=o.paid_by WHERE ${range}`,...bounds);
+    const actors=new Map(attribution.map(({id,...users})=>[id,users]));
+    result.tickets=tickets.map(ticket=>({...ticket,...actors.get(ticket.id)}));
+    result.activity={opened,openedBy,paidBy};
+  }
+  res.json(result);
+});
+app.use('/api',(req,res)=>res.status(404).json({error:'Ruta inexistente.'}));
+app.use((err,req,res,next)=>{
+  if (!err.status || err.status>=500) console.error(err);
+  res.status(err.status || 500).json({error:err.status && err.status<500 ? (err.type==='entity.parse.failed'?'JSON inválido.':err.message) : 'No se pudo completar la operación.'});
+});
+if (process.env.POS_STATIC==='1' || !demo) {
+  if (!existsSync('dist/index.html')) throw new Error('Ejecuta npm run build primero.');
+  app.use(express.static('dist'));
+  app.get(/.*/,(req,res)=>res.sendFile(resolve('dist/index.html')));
+} else {
+  const {createServer}=await import('vite');
+  const vite=await createServer({configLoader:'runner',server:{middlewareMode:true},appType:'spa'});
+  app.use(vite.middlewares);
+}
+const port=Number(process.env.PORT || 3000);
+app.listen(port,process.env.HOST || '127.0.0.1',()=>console.log('Mesa POS · puerto '+port));
