@@ -36,6 +36,18 @@ test('Mesa, comanda, cocina, cobro mixto y reporte con permisos por rol',async()
   assert.equal((await request('/tables',{cookie:cocina})).status,403);
   assert.equal((await request('/kitchen',{cookie:admin})).status,200);
   assert.equal((await request('/ready',{cookie:cajero})).status,403);
+  const dish={name:'Sopa del día',category:'Entradas',price:10500,modifiers:['Sin crema'],imageUrl:'https://example.com/sopa.jpg'};
+  assert.equal((await request('/menu',{cookie:mesero,body:dish})).status,403);
+  assert.equal((await request('/menu',{cookie:admin,body:{...dish,imageUrl:'javascript:alert(1)'}})).status,400);
+  const created=await request('/menu',{cookie:admin,body:dish});
+  assert.equal(created.status,201);
+  const menuPath='/menu/'+created.data.id;
+  assert.equal((await request(menuPath,{cookie:admin,method:'PUT',body:{...dish,price:11500}})).status,200);
+  const menu=async()=> (await request('/products',{cookie:mesero})).data.find(p=>p.id===created.data.id);
+  assert.equal((await menu()).price,11500);
+  assert.equal((await menu()).image_url,dish.imageUrl);
+  assert.equal((await request(menuPath+'/availability',{cookie:admin,method:'PATCH',body:{active:false}})).status,200);
+  assert.equal(await menu(),undefined);
   assert.equal((await request('/tables/1/open',{cookie:mesero,body:{guests:6}})).status,400);
   const opened=await Promise.all([1,2].map(()=>request('/tables/1/open',{cookie:mesero,body:{guests:6,extraTableIds:[2]}})));
   assert.deepEqual(opened.map(r=>r.status).sort(),[200,409]);

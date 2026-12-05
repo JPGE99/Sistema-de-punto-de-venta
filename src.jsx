@@ -12,7 +12,8 @@ const nav = [
   ['kitchen','Cocina',ChefHat,['admin','cocina']],
   ['ready','Pedidos listos',ReceiptText,['admin','mesero','cocina']],
   ['cash','Caja',CreditCard,['admin','cajero']],
-  ['reports','Reportes',BarChart3,['admin','cajero']]
+  ['reports','Reportes',BarChart3,['admin','cajero']],
+  ['menu','Menú',ReceiptText,['admin']]
 ];
 async function api(path,body,method=body===undefined?'GET':'POST') {
   const result=await fetch('/api'+path,{method,headers:body===undefined?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
@@ -97,9 +98,15 @@ function Tables({cash,user,report,onOpen}){
     {selected&&<TableAssignment table={selected} tables={tables} busy={pending} onClose={()=>{if(!pending)setSelected(null)}} onAssign={assign}/>}
   </>;
 }
+function ProductImage({product}){
+  const [failed,setFailed]=useState(null);
+  return product.image_url&&failed!==product.image_url
+    ? <img className="product-image" src={product.image_url} alt={product.name} loading="lazy" referrerPolicy="no-referrer" onError={()=>setFailed(product.image_url)}/>
+    : <span className="product-image placeholder" aria-hidden="true"><ChefHat size={24}/></span>;
+}
 function ProductDialog({product,onClose,add,busy}){
   const [quantity,setQuantity]=useState(1),[modifiers,setModifiers]=useState([]),[note,setNote]=useState('');
-  return <Dialog title={product.name} onClose={onClose}><p className="muted">{money(product.price)} por unidad</p><form className="stack" onSubmit={e=>{e.preventDefault();add({productId:product.id,quantity:Number(quantity),modifiers,note})}}>
+  return <Dialog title={product.name} onClose={onClose}><ProductImage product={product}/><p className="muted">{money(product.price)} por unidad</p><form className="stack" onSubmit={e=>{e.preventDefault();add({productId:product.id,quantity:Number(quantity),modifiers,note})}}>
     <label>Cantidad<input type="number" min="1" max="99" required value={quantity} onChange={e=>setQuantity(e.target.value)}/></label>
     {product.modifiers.length>0&&<fieldset><legend>Modificadores</legend>{product.modifiers.map(m=><label className="check" key={m}><input type="checkbox" checked={modifiers.includes(m)} onChange={e=>setModifiers(e.target.checked?[...modifiers,m]:modifiers.filter(x=>x!==m))}/>{m}</label>)}</fieldset>}
     <label>Notas para cocina<textarea maxLength={300} value={note} onChange={e=>setNote(e.target.value)} placeholder="Indicaciones especiales…"/></label>
@@ -110,6 +117,42 @@ function cents(value){
   if(!/^\d{1,7}(\.\d{1,2})?$/.test(value))return NaN;
   const [whole,fraction='']=value.split('.');
   return Number(whole)*100+Number(fraction.padEnd(2,'0'));
+}
+function MenuEditor({product,onClose,onSave,busy}){
+  const [name,setName]=useState(product.name??''),[category,setCategory]=useState(product.category??'');
+  const [price,setPrice]=useState(product.price==null?'':(product.price/100).toFixed(2));
+  const [modifiers,setModifiers]=useState(product.modifiers?.join('\n')??''),[imageUrl,setImageUrl]=useState(product.image_url??'');
+  const amount=cents(price);
+  return <Dialog title={product.id?'Editar platillo':'Añadir platillo'} onClose={onClose}>
+    <form className="stack" onSubmit={e=>{e.preventDefault();onSave({name,category,price:amount,modifiers:modifiers.split('\n').map(value=>value.trim()).filter(Boolean),imageUrl:imageUrl.trim()})}}>
+      <label>Nombre<input required maxLength={100} value={name} onChange={e=>setName(e.target.value)}/></label>
+      <label>Categoría<input required maxLength={60} value={category} onChange={e=>setCategory(e.target.value)}/></label>
+      <label>Precio en MXN<input required inputMode="decimal" value={price} onChange={e=>setPrice(e.target.value)}/></label>
+      <label>Modificadores, uno por línea<textarea value={modifiers} onChange={e=>setModifiers(e.target.value)}/></label>
+      <label>URL HTTPS de la imagen<input type="url" maxLength={2048} value={imageUrl} onChange={e=>setImageUrl(e.target.value)} placeholder="https://…"/></label>
+      <button className="primary" disabled={busy||!(amount>0&&amount<=100000000)}>Guardar platillo</button>
+    </form>
+  </Dialog>;
+}
+function MenuAdmin({report,notify}){
+  const [products,refresh]=useFeed('/menu',report);
+  const [selected,setSelected]=useState(null),[busy,setBusy]=useState(false);
+  async function update(path,body,method,success){
+    setBusy(true);
+    try{await api(path,body,method);setSelected(null);refresh();notify(success)}
+    catch(error){report(error.message)}
+    finally{setBusy(false)}
+  }
+  return <><header className="page-head"><div><h1>Menú</h1><p>Administra precios, categorías, modificadores e imágenes.</p></div>
+    <button className="primary" onClick={()=>setSelected({})}><Plus size={17}/> Añadir platillo</button></header>
+    <div className="menu-grid">{products.map(p=><article key={p.id} className="panel stack">
+      <ProductImage product={p}/><div><h2>{p.name}</h2><p className="muted">{p.category} · {money(p.price)} · {p.active?'Disponible':'Retirado'}</p></div>
+      <div className="row menu-actions"><button className="secondary" disabled={busy} onClick={()=>setSelected(p)}>Editar</button>
+      <button className="secondary" disabled={busy} onClick={()=>update('/menu/'+p.id+'/availability',{active:!p.active},'PATCH',p.active?'Platillo retirado.':'Platillo publicado.')}>{p.active?'Retirar':'Publicar'}</button></div>
+    </article>)}</div>
+    {selected&&<MenuEditor product={selected} onClose={()=>{if(!busy)setSelected(null)}} busy={busy}
+      onSave={body=>update(selected.id?'/menu/'+selected.id:'/menu',body,selected.id?'PUT':'POST','Platillo guardado.')}/>}
+  </>;
 }
 const payment = (amount='')=>({id:crypto.randomUUID?.() || String(Math.random()),method:'efectivo',amount,tip:'0'});
 function Checkout({total,onClose,pay,busy}){
@@ -142,7 +185,7 @@ function Account({table,user,report,notify,onBack,cash}){
     <button className="back-link" onClick={onBack}><ArrowLeft size={17}/> {cash?'Volver a caja':'Volver a mesas'}</button>
     <header className="page-head"><div><p className="eyebrow">{table.zone}</p><h1>{table.name}</h1><p>Cuenta #{order.id} · {open?'Abierta':'Cobrada'}{order.guests?' · '+order.guests+' clientes':''}</p></div>{open&&editing&&!order.items.length&&<button className="secondary" disabled={busy} onClick={()=>act(()=>api(path,undefined,'DELETE'),onBack)}>Liberar mesa</button>}{!open&&editing&&!order.cleaned_at&&order.items.every(i=>i.state==='served')&&<button className="primary" disabled={busy} onClick={()=>act(()=>api(path+'/clean',{}),onBack)}>Marcar como limpia</button>}</header>
     <div className={'account '+(editing&&!cash&&open?'split':'')}>
-      {editing&&!cash&&open&&<section className="panel"><h2>Menú</h2><div className="tabs">{['Todos',...new Set(products.map(p=>p.category))].map(c=><button key={c} className={category===c?'selected':''} onClick={()=>setCategory(c)}>{c}</button>)}</div><div className="menu-grid">{products.filter(p=>category==='Todos'||p.category===category).map(p=><button key={p.id} className="menu-card" onClick={()=>setProduct(p)}><span>{p.category}</span><strong>{p.name}</strong><div className="row between"><b>{money(p.price)}</b><Plus size={18}/></div></button>)}</div></section>}
+      {editing&&!cash&&open&&<section className="panel"><h2>Menú</h2><div className="tabs">{['Todos',...new Set(products.map(p=>p.category))].map(c=><button key={c} className={category===c?'selected':''} onClick={()=>setCategory(c)}>{c}</button>)}</div><div className="menu-grid">{products.filter(p=>category==='Todos'||p.category===category).map(p=><button key={p.id} className="menu-card" onClick={()=>setProduct(p)}><ProductImage product={p}/><span>{p.category}</span><strong>{p.name}</strong><div className="row between"><b>{money(p.price)}</b><Plus size={18}/></div></button>)}</div></section>}
       <section className="panel"><h2>Pedido</h2>
         {!order.items.length&&<Empty title="La cuenta está vacía"/>}
         {order.items.map(i=><div className="line" key={i.id}><div className="row between"><strong>{i.quantity} × {i.name}</strong><b>{money(i.price*i.quantity)}</b></div>{i.modifiers.length>0&&<p>{i.modifiers.join(' · ')}</p>}{i.note&&<p>{i.note}</p>}<div className="row between"><Badge state={i.state}/>{open&&editing&&i.state==='draft'&&<button disabled={busy} className="icon" aria-label={'Quitar '+i.name} onClick={()=>act(()=>api(path+'/items/'+i.id,undefined,'DELETE'))}><X size={17}/></button>}{editing&&i.state==='ready'&&<button disabled={busy} className="secondary" onClick={()=>act(()=>api('/items/'+i.id+'/state',{state:'served'}))}>Entregado</button>}</div></div>)}
@@ -285,6 +328,7 @@ function App(){
       {view==='kitchen'&&<Kitchen report={report}/>}
       {view==='ready'&&<ReadyBoard report={report} user={user}/>}
       {view==='reports'&&<Reports report={report}/>}
+      {view==='menu'&&<MenuAdmin report={report} notify={notify}/>}
     </main></div>
     {toast&&<div role={toast.error?'alert':'status'} className={'toast '+(toast.error?'error':'')}>{toast.message}<button className="icon" aria-label="Cerrar aviso" onClick={()=>setToast(null)}><X size={16}/></button></div>}
     {help&&<Dialog title="Ayuda de Mesa POS" onClose={()=>setHelp(false)}><p className="muted">Las opciones dependen de tu rol.</p><ul className="help-list">{(user.role==='admin'||user.role==='mesero')&&<li>Abre una mesa, agrega productos y envía el pedido a cocina.</li>}{(user.role==='admin'||user.role==='cocina')&&<li>Actualiza el estado de las partidas conforme avanza la preparación.</li>}{(user.role==='admin'||user.role==='cajero')&&<li>Selecciona una cuenta en Caja, registra uno o varios pagos y consulta las ventas en Reportes.</li>}</ul></Dialog>}

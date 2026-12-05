@@ -75,6 +75,10 @@ h2 {font-size:18px;font-weight:700;letter-spacing:-.02em}
 .ready-ticket {border-inline-start:6px solid}
 .ready-ticket>p {margin-bottom:10px}
 .staff-swatch {width:14px;height:14px;border-radius:50%;flex:none}
+.product-image {display:block;width:100%;aspect-ratio:16/9;max-height:160px;object-fit:cover;border-radius:8px;background:#eaf1e2}
+.product-image.placeholder {display:grid;place-items:center;color:#527053;font-size:inherit}
+.menu-actions {flex-wrap:wrap}
+@media(max-width:620px){.sidebar nav{flex:1;min-width:0;overflow-x:auto}.sidebar nav button{flex:none}}
 .stack {display:grid;gap:13px;margin-top:12px}label {font-size:13px;font-weight:600;display:grid;gap:5px}
 input,select,textarea {display:block;min-width:0;min-height:43px;padding:8px 10px;border:1px solid #dfe5da;border-radius:8px;background:#fff;color:#202b25;font:inherit}
 textarea {min-height:78px}.check {display:flex;align-items:center;gap:8px;min-height:34px}.check input {min-height:0;width:17px;height:17px;accent-color:#28563a}

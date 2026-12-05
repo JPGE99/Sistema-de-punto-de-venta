@@ -23,6 +23,10 @@ const demo = process.env.POS_MODE !== 'production';
 tx(() => {
   if (!all('PRAGMA table_info(users)').some(column=>column.name==='color')) db.exec('ALTER TABLE users ADD COLUMN color TEXT');
   if (!all('PRAGMA table_info(items)').some(column=>column.name==='sent_by')) db.exec('ALTER TABLE items ADD COLUMN sent_by INTEGER REFERENCES users');
+  if (!all('PRAGMA table_info(items)').some(column=>column.name==='price_version_id')) db.exec('ALTER TABLE items ADD COLUMN price_version_id INTEGER REFERENCES product_prices');
+  const productColumns=all('PRAGMA table_info(products)').map(column=>column.name);
+  if (!productColumns.includes('active')) db.exec('ALTER TABLE products ADD COLUMN active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))');
+  if (!productColumns.includes('image_url')) db.exec("ALTER TABLE products ADD COLUMN image_url TEXT NOT NULL DEFAULT ''");
   const columns=all('PRAGMA table_info(orders)').map(column=>column.name);
   if (!columns.includes('paid_by')) {
     db.exec('ALTER TABLE orders ADD COLUMN paid_by INTEGER REFERENCES users');
@@ -57,7 +61,9 @@ tx(() => {
     ['Agua de jamaica','Bebidas',5500,['Sin hielo','Sin azúcar']],
     ['Flan de vainilla','Postres',8500,['Sin caramelo']]
   ];
-  menu.forEach(([name,category,price,mods],index) => run('INSERT OR IGNORE INTO products VALUES(?,?,?,?,?)',index+1,name,category,price,JSON.stringify(mods)));
+  menu.forEach(([name,category,price,mods],index) => run('INSERT OR IGNORE INTO products(id,name,category,price,modifiers) VALUES(?,?,?,?,?)',index+1,name,category,price,JSON.stringify(mods)));
+  db.exec(`INSERT INTO product_prices(product_id,price)
+    SELECT id,price FROM products p WHERE NOT EXISTS(SELECT 1 FROM product_prices v WHERE v.product_id=p.id AND v.valid_to IS NULL)`);
 });
 
 app.use('/api', express.json({limit:'32kb'}));
@@ -115,7 +121,44 @@ ELSE 'placed' END AS state
 FROM dining_tables t LEFT JOIN active_table_accounts a ON a.table_id=t.id
 LEFT JOIN orders o ON o.id=a.order_id
 LEFT JOIN items i ON i.order_id=o.id GROUP BY t.id ORDER BY t.id`)));
-app.get('/api/products',permit('mesero'),(req,res)=>res.json(all('SELECT * FROM products ORDER BY id').map(p=>({...p,modifiers:JSON.parse(p.modifiers)}))));
+const decodeProduct=p=>({...p,modifiers:JSON.parse(p.modifiers)});
+app.get('/api/products',permit('mesero'),(req,res)=>res.json(all('SELECT * FROM products WHERE active=1 ORDER BY id').map(decodeProduct)));
+app.get('/api/menu',permit(),(req,res)=>res.json(all('SELECT * FROM products ORDER BY active DESC,category,name,id').map(decodeProduct)));
+function productInput(body) {
+  const {name,category,price,modifiers,imageUrl=''}=body || {};
+  const text=(value,max)=>typeof value==='string'&&value.trim().length>0&&value.trim().length<=max;
+  check(text(name,100)&&text(category,60),'Indica un nombre y una categoría válidos.');
+  check(Number.isSafeInteger(price)&&price>0&&price<=100000000,'El precio debe ser mayor que cero.');
+  check(Array.isArray(modifiers)&&modifiers.length<=30&&modifiers.every(value=>text(value,80)),'Modificadores inválidos.');
+  let url;
+  try { url=new URL(imageUrl); } catch { /* Una URL vacía representa un platillo sin foto. */ }
+  check(imageUrl===''||(typeof imageUrl==='string'&&imageUrl.length<=2048&&url?.protocol==='https:'&&!url.username&&!url.password),'Usa una URL HTTPS para la imagen.');
+  return [name.trim(),category.trim(),price,JSON.stringify([...new Set(modifiers.map(value=>value.trim()))]),imageUrl];
+}
+const priceTime=()=>new Date().toISOString();
+app.post('/api/menu',permit(),(req,res)=>res.status(201).json(tx(()=>{
+  const values=productInput(req.body);
+  const id=Number(run('INSERT INTO products(name,category,price,modifiers,image_url) VALUES(?,?,?,?,?)',...values).lastInsertRowid);
+  run('INSERT INTO product_prices(product_id,price,valid_from) VALUES(?,?,?)',id,values[2],priceTime());
+  return {id};
+})));
+app.put('/api/menu/:id',permit(),(req,res)=>res.json(tx(()=>{
+  const current=get('SELECT id,price FROM products WHERE id=?',req.params.id);
+  if (!current) fail(404,'Platillo inexistente.');
+  const values=productInput(req.body);
+  run('UPDATE products SET name=?,category=?,price=?,modifiers=?,image_url=? WHERE id=?',...values,current.id);
+  if (current.price!==values[2]) {
+    const now=priceTime();
+    run('UPDATE product_prices SET valid_to=? WHERE product_id=? AND valid_to IS NULL',now,current.id);
+    run('INSERT INTO product_prices(product_id,price,valid_from) VALUES(?,?,?)',current.id,values[2],now);
+  }
+  return {};
+})));
+app.patch('/api/menu/:id/availability',permit(),(req,res)=>{
+  check(typeof req.body?.active==='boolean','Disponibilidad inválida.');
+  if (!run('UPDATE products SET active=? WHERE id=?',Number(req.body.active),req.params.id).changes) fail(404,'Platillo inexistente.');
+  res.json({});
+});
 app.post('/api/tables/:id/open',permit('mesero'),(req,res)=>res.json(tx(()=>{
   const table=get('SELECT id,seats FROM dining_tables WHERE id=?',req.params.id);
   if (!table) fail(404,'Mesa inexistente.');
@@ -149,11 +192,18 @@ app.post('/api/orders/:id/items',permit('mesero'),(req,res)=>res.json(tx(()=>{
   const order=openOrder(req.params.id);
   const {productId,quantity,modifiers,note}=req.body || {};
   check(Number.isInteger(productId),'Producto inválido.');
-  const product=get('SELECT * FROM products WHERE id=?',productId);
+  const product=get('SELECT * FROM products WHERE active=1 AND id=?',productId);
   check(product && Number.isInteger(quantity) && quantity>=1 && quantity<=99,'Producto o cantidad inválidos.');
   const options=JSON.parse(product.modifiers);
   check(Array.isArray(modifiers) && modifiers.every(m=>options.includes(m)) && typeof note==='string' && note.length<=300,'Modificadores o nota inválidos.');
-  run('INSERT INTO items(order_id,product_id,name,price,quantity,modifiers,note) VALUES(?,?,?,?,?,?,?)',order.id,product.id,product.name,product.price,quantity,JSON.stringify([...new Set(modifiers)]),note.trim());
+  let version=get('SELECT id,price FROM product_prices WHERE product_id=? AND valid_to IS NULL',product.id);
+  if (!version || version.price!==product.price) {
+    // Compatibilidad con catálogos editados directamente en SQLite.
+    const now=priceTime();
+    run('UPDATE product_prices SET valid_to=? WHERE product_id=? AND valid_to IS NULL',now,product.id);
+    version={id:Number(run('INSERT INTO product_prices(product_id,price,valid_from) VALUES(?,?,?)',product.id,product.price,now).lastInsertRowid)};
+  }
+  run('INSERT INTO items(order_id,product_id,name,price,quantity,modifiers,note,price_version_id) VALUES(?,?,?,?,?,?,?,?)',order.id,product.id,product.name,product.price,quantity,JSON.stringify([...new Set(modifiers)]),note.trim(),version.id);
   return {items:orderItems(order.id)};
 })));
 app.delete('/api/orders/:id/items/:item',permit('mesero'),(req,res)=>res.json(tx(()=>{
