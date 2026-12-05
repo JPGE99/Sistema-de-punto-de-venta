@@ -63,6 +63,13 @@ h2 {font-size:18px;font-weight:700;letter-spacing:-.02em}
 .badge {display:inline-flex;align-items:center;gap:5px;border-radius:30px;padding:4px 8px;font-size:10px;font-weight:700;background:#edf1ed;color:#4b6151;white-space:nowrap}
 .badge i {width:6px;height:6px;border-radius:50%;background:currentColor}
 .badge.free,.badge.served {background:#e9f2e2;color:#406341}.badge.occupied,.badge.queued,.badge.preparing {background:#fbefd8;color:#79521e}.badge.ready {background:#e7effb;color:#3d618a}
+.badge.assigned,.status-icon.assigned {background:#e9edf5;color:#37587b}
+.badge.pending,.status-icon.pending {background:#fbefd8;color:#79521e}
+.badge.placed,.status-icon.placed {background:#ede8f6;color:#624982}
+.badge.delivered,.status-icon.delivered {background:#dcf1ed;color:#28685f}
+.badge.cleaning,.status-icon.cleaning {background:#f6e7e4;color:#873f37}
+.table-card.cleaning {background:#fdf8f7;border-color:#efdfdc}
+.table-card .badge {white-space:normal}
 .muted,.line p {color:#617066}.empty {display:grid;justify-items:center;gap:6px;color:#647568;text-align:center;padding:28px 10px;font-size:13px}.empty strong {color:#334437}
 .account,.kitchen-grid {display:grid;gap:14px;align-items:start}.account.split {grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)}.kitchen-grid {grid-template-columns:repeat(3,minmax(0,1fr))}
 .panel h2 {margin-bottom:8px}.menu-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:9px;margin-top:13px}
@@ -86,6 +93,8 @@ div.report-detail {margin-top:14px}
 .ready-ticket {border-inline-start:6px solid}
 .ready-ticket>p {margin-bottom:10px}
 .staff-swatch {width:14px;height:14px;border-radius:50%;flex:none}
+.ready-heading>.row {flex-wrap:wrap}
+@media(max-width:620px){.ready-heading{flex-direction:column;align-items:stretch}.ready-heading.page-head .secondary{font-size:13px;padding:8px 14px}}
 .product-image {display:block;width:100%;aspect-ratio:16/9;max-height:160px;object-fit:cover;border-radius:8px;background:#eaf1e2}
 .product-image.placeholder {display:grid;place-items:center;color:#527053;font-size:inherit}
 .menu-actions {flex-wrap:wrap}

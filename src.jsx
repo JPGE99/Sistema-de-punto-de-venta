@@ -239,7 +239,7 @@ function ReadyBoard({report,user,external}){
   async function save(id,color){
     try{await api('/staff-colors/'+id,{color},'PATCH');refreshStaff();refresh()}catch(error){report(error.message)}
   }
-  return <><header className="page-head"><div><h1>Pedidos listos</h1><p>Comandas listas para llevar a la mesa.</p></div>
+  return <><header className="page-head ready-heading"><div><h1>Pedidos listos</h1><p>Comandas listas para llevar a la mesa.</p></div>
     {!external&&<div className="row"><a className="secondary" href="?pantalla=listos" target="_blank" rel="noopener">Abrir pantalla externa</a>
     {user.role==='admin'&&<button className="secondary" onClick={()=>setSettings(true)}>Asignar colores</button>}</div>}
   </header>
