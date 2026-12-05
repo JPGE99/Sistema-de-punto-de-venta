@@ -2,6 +2,7 @@ import express from 'express';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { derive, hashPassword } from './passwords.js';
+import { settlement } from './settlement.js';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -32,6 +33,7 @@ tx(() => {
     db.exec('ALTER TABLE orders ADD COLUMN paid_by INTEGER REFERENCES users');
   }
   if (!columns.includes('guests')) db.exec('ALTER TABLE orders ADD COLUMN guests INTEGER CHECK(guests>0)');
+  if (!columns.includes('cash_change')) db.exec('ALTER TABLE orders ADD COLUMN cash_change INTEGER NOT NULL DEFAULT 0 CHECK(cash_change>=0)');
   if (!columns.includes('cleaned_at')) {
     db.exec('ALTER TABLE orders ADD COLUMN cleaned_at TEXT');
     db.exec("UPDATE orders SET cleaned_at=COALESCE(paid_at,CURRENT_TIMESTAMP) WHERE status='paid'");
@@ -264,10 +266,14 @@ app.post('/api/orders/:id/pay',permit('cajero'),(req,res)=>res.json(tx(()=>{
   const payments=req.body?.payments;
   const money = value => Number.isSafeInteger(value) && value>=0 && value<=100000000;
   check(Array.isArray(payments) && payments.length>0 && payments.length<=20 && payments.every(p=>p && ['efectivo','tarjeta','transferencia'].includes(p.method) && money(p.amount) && p.amount>0 && money(p.tip)),'Pagos inválidos.');
-  check(payments.reduce((sum,p)=>sum+p.amount,0)===total,'Los importes deben cubrir el total exacto.');
-  for (const p of payments) run('INSERT INTO payments(order_id,method,amount,tip) VALUES(?,?,?,?)',order.id,p.method,p.amount,p.tip);
-  run("UPDATE orders SET status='paid',paid_at=CURRENT_TIMESTAMP,paid_by=? WHERE id=?",req.user.id,order.id);
-  return {id:order.id,total,tip:payments.reduce((sum,p)=>sum+p.tip,0)};
+  const {covered,change,tip}=settlement(payments,total);
+  check(covered,'Cubre el total. Solo el efectivo puede generar cambio.');
+  const netPayments=payments.filter(p=>p.method!=='efectivo');
+  const cash=payments.filter(p=>p.method==='efectivo');
+  if (cash.length) netPayments.push({method:'efectivo',amount:cash.reduce((sum,p)=>sum+p.amount,0)-change,tip:cash.reduce((sum,p)=>sum+p.tip,0)});
+  for (const p of netPayments) run('INSERT INTO payments(order_id,method,amount,tip) VALUES(?,?,?,?)',order.id,p.method,p.amount,p.tip);
+  run("UPDATE orders SET status='paid',paid_at=CURRENT_TIMESTAMP,paid_by=?,cash_change=? WHERE id=?",req.user.id,change,order.id);
+  return {id:order.id,total,tip,change};
 })));
 app.get('/api/reports',permit('cajero'),(req,res)=>{
   const {from,to}=req.query;

@@ -2,6 +2,7 @@ import React,{useEffect,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Armchair,ArrowLeft,ArrowRight,BarChart3,ChefHat,CircleHelp,Clock3,CreditCard,Grid2X2,LogOut,Plus,ReceiptText,RefreshCw,Search,Send,Users,X} from 'lucide-react';
 import './style.css';
+import {settlement} from './settlement.js';
 
 const money = cents => new Intl.NumberFormat('es-MX',{style:'currency',currency:'MXN'}).format(cents/100);
 const status = {free:'Disponible',assigned:'Mesa asignada',pending:'Orden pendiente',placed:'Orden realizada',delivered:'Orden entregada',cleaning:'Pendiente de limpieza',ready:'Lista',draft:'Sin enviar',queued:'En cola',preparing:'En preparación',served:'Entregado'};
@@ -158,13 +159,14 @@ const payment = (amount='')=>({id:crypto.randomUUID?.() || String(Math.random())
 function Checkout({total,onClose,pay,busy}){
   const [parts,setParts]=useState(()=>[payment((total/100).toFixed(2))]);
   const actual=parts.map(p=>({method:p.method,amount:cents(p.amount),tip:cents(p.tip||'0')}));
-  const sum=actual.reduce((s,p)=>s+p.amount,0),tip=actual.reduce((s,p)=>s+p.tip,0);
-  const valid=sum===total&&actual.every(p=>p.amount>0&&p.amount<=100000000&&p.tip>=0&&p.tip<=100000000);
+  const {received:sum,tip,change:cashChange,covered}=settlement(actual,total);
+  const valid=covered&&actual.every(p=>p.amount>0&&p.amount<=100000000&&p.tip>=0&&p.tip<=100000000);
   function change(id,key,value){setParts(parts.map(p=>p.id===id?{...p,[key]:value}:p))}
   return <Dialog title="Registrar cobro" onClose={onClose}><p className="muted">Consumo {money(total)} · MXN</p><form className="stack" onSubmit={e=>{e.preventDefault();if(valid)pay(actual)}}>
     {parts.map((p,i)=><div className="payment" key={p.id}><div className="row between"><strong>Pago {i+1}</strong>{parts.length>1&&<button type="button" className="icon" aria-label="Quitar pago" onClick={()=>setParts(parts.filter(x=>x.id!==p.id))}><X size={17}/></button>}</div><div className="payment-fields"><label>Método<select value={p.method} onChange={e=>change(p.id,'method',e.target.value)}>{Object.entries(methods).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><label>Importe<input inputMode="decimal" value={p.amount} required onChange={e=>change(p.id,'amount',e.target.value)}/></label><label>Propina<input inputMode="decimal" value={p.tip} onChange={e=>change(p.id,'tip',e.target.value)}/></label></div></div>)}
     <button type="button" className="secondary" disabled={parts.length>=20||busy} onClick={()=>setParts([...parts,payment(sum<total?((total-sum)/100).toFixed(2):'')])}><Plus size={17}/> Agregar pago</button>
-    <div className="row between"><span>{Number.isFinite(sum)?(sum>total?'Excedente':'Pendiente'):'Importe inválido'}</span><strong>{Number.isFinite(sum)?money(Math.abs(total-sum)):'—'}</strong></div>
+    <div className="row between"><span>{Number.isFinite(sum)?(cashChange?'Cambio a entregar':'Pendiente'):'Importe inválido'}</span><strong>{Number.isFinite(sum)&&(!cashChange||covered)?money(Math.abs(total-sum)):'—'}</strong></div>
+    {cashChange>0&&!covered&&<p className="error">Solo el efectivo puede generar cambio.</p>}
     <button className="primary" disabled={!valid||busy}><CreditCard size={17}/> Confirmar {valid?money(total+tip):'cobro'}</button>
   </form></Dialog>;
 }
@@ -195,7 +197,7 @@ function Account({table,user,report,notify,onBack,cash}){
       </section>
     </div>
     {product&&<ProductDialog product={product} busy={busy} onClose={()=>{if(!busy)setProduct(null)}} add={item=>act(()=>api(path+'/items',item),()=>{notify(item.quantity+' × '+product.name+' se agregó al pedido.');setProduct(null);refresh()})}/>}
-    {paying&&<Checkout total={total} busy={busy} onClose={()=>{if(!busy)setPaying(false)}} pay={payments=>act(()=>api(path+'/pay',{payments}),result=>{notify('Cuenta #'+result.id+' cobrada · '+money(result.total+result.tip));onBack()})}/>}
+    {paying&&<Checkout total={total} busy={busy} onClose={()=>{if(!busy)setPaying(false)}} pay={payments=>act(()=>api(path+'/pay',{payments}),result=>{notify('Cuenta #'+result.id+' cobrada · '+money(result.total+result.tip)+(result.change?' · Cambio '+money(result.change):''));onBack()})}/>}
   </>;
 }
 function Kitchen({report}){

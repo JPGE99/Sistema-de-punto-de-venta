@@ -78,11 +78,13 @@ test('Mesa, comanda, cocina, cobro mixto y reporte con permisos por rol',async()
   assert.equal((await request(item,{cookie:mesero,body:{state:'served'}})).status,200);
   assert.deepEqual((await request('/ready',{cookie:cocina})).data,[]);
   assert.equal((await tableMap())[0].state,'delivered');
-  const payments=[{method:'efectivo',amount:10000,tip:0},{method:'tarjeta',amount:15000,tip:2800}];
+  const payments=[{method:'efectivo',amount:11000,tip:0},{method:'tarjeta',amount:15000,tip:2800}];
   assert.equal((await request(order+'/pay',{cookie:cajero,body:{payments:payments.slice(0,1)}})).status,400);
+  assert.equal((await request(order+'/pay',{cookie:cajero,body:{payments:[{method:'tarjeta',amount:26000,tip:0}]}})).status,400);
   const receipts=await Promise.all([1,2].map(()=>request(order+'/pay',{cookie:cajero,body:{payments}})));
   assert.deepEqual(receipts.map(r=>r.status).sort(),[200,409]);
   assert.equal(receipts.find(r=>r.status===200).data.tip,2800);
+  assert.equal(receipts.find(r=>r.status===200).data.change,1000);
   assert.deepEqual((await tableMap()).map(t=>t.state),['cleaning','cleaning']);
   assert.equal((await request(order+'/clean',{cookie:mesero,body:{}})).status,200);
   assert.deepEqual((await tableMap()).map(t=>t.state),['free','free']);
