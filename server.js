@@ -21,6 +21,8 @@ function tx(fn) {
 const hash = token => createHash('sha256').update(token).digest('hex');
 const demo = process.env.POS_MODE !== 'production';
 tx(() => {
+  if (!all('PRAGMA table_info(users)').some(column=>column.name==='color')) db.exec('ALTER TABLE users ADD COLUMN color TEXT');
+  if (!all('PRAGMA table_info(items)').some(column=>column.name==='sent_by')) db.exec('ALTER TABLE items ADD COLUMN sent_by INTEGER REFERENCES users');
   const columns=all('PRAGMA table_info(orders)').map(column=>column.name);
   if (!columns.includes('paid_by')) {
     db.exec('ALTER TABLE orders ADD COLUMN paid_by INTEGER REFERENCES users');
@@ -167,13 +169,32 @@ app.delete('/api/orders/:id',permit('mesero'),(req,res)=>res.json(tx(()=>{
 })));
 app.post('/api/orders/:id/send',permit('mesero'),(req,res)=>res.json(tx(()=>{
   const order=openOrder(req.params.id);
-  run("UPDATE items SET state='queued',sent_at=CURRENT_TIMESTAMP WHERE order_id=? AND state='draft'",order.id);
+  run("UPDATE items SET state='queued',sent_at=CURRENT_TIMESTAMP,sent_by=? WHERE order_id=? AND state='draft'",req.user.id,order.id);
   return {items:orderItems(order.id)};
 })));
 app.get('/api/kitchen',permit('cocina'),(req,res)=>{
   res.json(all(`SELECT i.*,t.name AS table_name FROM items i JOIN orders o ON o.id=i.order_id
   JOIN dining_tables t ON t.id=o.table_id WHERE i.state IN ('queued','preparing','ready')
   ORDER BY i.sent_at,i.id`).map(i=>({...i,modifiers:JSON.parse(i.modifiers)})));
+});
+const staffColors=['#236946','#245a8d','#7e3f83','#9a4a23','#8c3f51','#375d69','#53458c','#61651e'];
+const staffColor=user=>user.color || staffColors[(user.id-1)%staffColors.length];
+app.get('/api/ready',permit('mesero','cocina'),(req,res)=>{
+  const items=all(`SELECT i.id,i.order_id,i.name,i.quantity,u.id AS sender_id,u.name AS sender,
+    u.color,t.name AS table_name FROM items i JOIN orders o ON o.id=i.order_id
+    JOIN dining_tables t ON t.id=o.table_id JOIN users u ON u.id=COALESCE(i.sent_by,o.user_id)
+    WHERE i.state='ready' ORDER BY i.sent_at,i.id`);
+  res.json(items.map(item=>({...item,color:staffColor({id:item.sender_id,color:item.color})})));
+});
+app.get('/api/staff-colors',permit(),(req,res)=>res.json(
+  all("SELECT id,name,username,color FROM users WHERE role IN ('admin','mesero') ORDER BY name,id")
+    .map(user=>({...user,color:staffColor(user)}))
+));
+app.patch('/api/staff-colors/:id',permit(),(req,res)=>{
+  const color=req.body?.color;
+  check(typeof color==='string'&&/^#[0-9a-f]{6}$/i.test(color),'Color inválido.');
+  if (!run("UPDATE users SET color=? WHERE id=? AND role IN ('admin','mesero')",color,req.params.id).changes) fail(404,'Usuario inexistente.');
+  res.json({});
 });
 app.post('/api/items/:id/state',permit('cocina','mesero'),(req,res)=>{
   const state=req.body?.state;

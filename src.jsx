@@ -10,6 +10,7 @@ const methods = {efectivo:'Efectivo',tarjeta:'Tarjeta',transferencia:'Transferen
 const nav = [
   ['tables','Mesas',Grid2X2,['admin','mesero','cajero']],
   ['kitchen','Cocina',ChefHat,['admin','cocina']],
+  ['ready','Pedidos listos',ReceiptText,['admin','mesero','cocina']],
   ['cash','Caja',CreditCard,['admin','cajero']],
   ['reports','Reportes',BarChart3,['admin','cajero']]
 ];
@@ -172,6 +173,39 @@ function Kitchen({report}){
       {[...groups].map(([id,group])=><article className="ticket" key={id}><div className="row between"><strong>{group[0].table_name}</strong><span className="muted">#{id}</span></div>{group.map(i=><div className="line" key={i.id}><strong>{i.quantity} × {i.name}</strong>{i.modifiers.length>0&&<p>{i.modifiers.join(' · ')}</p>}{i.note&&<p>{i.note}</p>}<small className="row muted"><Clock3 size={14}/>{new Date(i.sent_at.replace(' ','T')+'Z').toLocaleTimeString('es-MX',{hour:'2-digit',minute:'2-digit'})}</small><button disabled={busy} className="secondary full" onClick={()=>move(i.id,next)}>{label}</button></div>)}</article>)}</section>;
     })}</div></>;
 }
+function StaffColorForm({person,onSave}){
+  const [color,setColor]=useState(person.color),[busy,setBusy]=useState(false);
+  return <form className="row between line" onSubmit={async e=>{e.preventDefault();setBusy(true);try{await onSave(person.id,color)}finally{setBusy(false)}}}>
+    <label className="row"><input type="color" value={color} onChange={e=>setColor(e.target.value)}/>{person.name} · @{person.username}</label>
+    <button className="secondary" disabled={busy||color===person.color}>Guardar</button>
+  </form>;
+}
+function ReadyBoard({report,user,external}){
+  const [items,refresh]=useFeed('/ready',report);
+  const [settings,setSettings]=useState(false);
+  const [staff,refreshStaff]=useFeed(settings?'/staff-colors':null,report);
+  const groups=new Map();
+  for(const item of items){
+    const key=item.order_id+':'+item.sender_id;
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push(item);
+  }
+  async function save(id,color){
+    try{await api('/staff-colors/'+id,{color},'PATCH');refreshStaff();refresh()}catch(error){report(error.message)}
+  }
+  return <><header className="page-head"><div><h1>Pedidos listos</h1><p>Comandas listas para llevar a la mesa.</p></div>
+    {!external&&<div className="row"><a className="secondary" href="?pantalla=listos" target="_blank" rel="noopener">Abrir pantalla externa</a>
+    {user.role==='admin'&&<button className="secondary" onClick={()=>setSettings(true)}>Asignar colores</button>}</div>}
+  </header>
+    {groups.size===0&&<section className="panel"><Empty icon={ChefHat} title="Sin pedidos listos"/></section>}
+    <div className="kitchen-grid">{[...groups].map(([key,group])=><article className="panel ready-ticket" key={key} style={{borderInlineStartColor:group[0].color}}>
+      <h2>{group[0].table_name} · #{group[0].order_id}</h2>
+      <p className="row muted"><span className="staff-swatch" style={{background:group[0].color}}/>{group[0].sender}</p>
+      {group.map(item=><div className="line" key={item.id}><strong>{item.quantity} × {item.name}</strong></div>)}
+    </article>)}</div>
+    {settings&&<Dialog title="Colores por usuario" onClose={()=>setSettings(false)}>{staff.map(person=><StaffColorForm key={person.id} person={person} onSave={save}/>)}</Dialog>}
+  </>;
+}
 function localDay(date){return [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-')}
 function StaffActivity({activity}){
   return <section className="panel staff-activity">
@@ -240,12 +274,16 @@ function App(){
   const notify=message=>setToast({message,error:false});
   if(user===undefined)return <main className="loading">Cargando Mesa POS…</main>;
   if(!user)return <Login onLogin={signIn}/>;
+  if (new URLSearchParams(window.location.search).get('pantalla')==='listos' && ['admin','mesero','cocina'].includes(user.role)) {
+    return <main className="content"><ReadyBoard report={report} user={user} external/>{toast&&<p role="alert" className="error">{toast.message}</p>}</main>;
+  }
   async function logout(){try{await api('/logout',{});setUser(null);setHelp(false)}catch(e){report(e.message)}}
   return <div className="shell"><aside className="sidebar"><Logo/><div className="side-section">GENERAL</div><nav aria-label="Principal">{nav.filter(([, , ,allowed])=>allowed.includes(user.role)).map(([key,label,Icon])=><button key={key} aria-label={label} className={key===view?'active':''} aria-current={key===view?'page':undefined} onClick={()=>{setView(key);setTable(null)}}><Icon size={19}/><span>{label}</span></button>)}</nav><div className="side-footer"><button aria-label="Ayuda" onClick={()=>setHelp(true)}><CircleHelp size={18}/><span>Ayuda</span></button><button aria-label="Cerrar sesión" onClick={logout}><LogOut size={18}/><span>Cerrar sesión</span></button></div></aside>
     <div className="workspace"><div className="topbar"><div className="row top-date"><Clock3 size={16}/><span>{now.toLocaleDateString('es-MX',{weekday:'long',day:'numeric',month:'long'})}</span></div><div className="row profile"><div className="avatar">{user.name.slice(0,1)}</div><div><strong>{user.name}</strong><small>{roles[user.role]}</small></div></div></div>
     <main className="content">
       {(view==='tables'||view==='cash')&&(table?<Account key={table.order_id} table={table} user={user} cash={view==='cash'} report={report} notify={notify} onBack={()=>setTable(null)}/>:<Tables key={view} cash={view==='cash'} user={user} report={report} onOpen={setTable}/>)}
       {view==='kitchen'&&<Kitchen report={report}/>}
+      {view==='ready'&&<ReadyBoard report={report} user={user}/>}
       {view==='reports'&&<Reports report={report}/>}
     </main></div>
     {toast&&<div role={toast.error?'alert':'status'} className={'toast '+(toast.error?'error':'')}>{toast.message}<button className="icon" aria-label="Cerrar aviso" onClick={()=>setToast(null)}><X size={16}/></button></div>}
