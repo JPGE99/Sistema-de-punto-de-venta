@@ -4,7 +4,7 @@ import {Armchair,ArrowLeft,ArrowRight,BarChart3,ChefHat,CircleHelp,Clock3,Credit
 import './style.css';
 
 const money = cents => new Intl.NumberFormat('es-MX',{style:'currency',currency:'MXN'}).format(cents/100);
-const status = {free:'Disponible',occupied:'Ocupada',ready:'Lista',draft:'Sin enviar',queued:'En cola',preparing:'En preparación',served:'Entregado'};
+const status = {free:'Disponible',assigned:'Mesa asignada',pending:'Orden pendiente',placed:'Orden realizada',delivered:'Orden entregada',cleaning:'Pendiente de limpieza',ready:'Lista',draft:'Sin enviar',queued:'En cola',preparing:'En preparación',served:'Entregado'};
 const roles = {admin:'Administrador',mesero:'Mesero',cajero:'Cajero',cocina:'Cocina'};
 const methods = {efectivo:'Efectivo',tarjeta:'Tarjeta',transferencia:'Transferencia'};
 const nav = [
@@ -55,17 +55,35 @@ function useFeed(path,report,empty=[]){
   },[path,version,report]);
   return [data,()=>setVersion(v=>v+1)];
 }
+function TableAssignment({table,tables,busy,onClose,onAssign}){
+  const [guests,setGuests]=useState('1'),[extras,setExtras]=useState([]);
+  const available=tables.filter(t=>t.id!==table.id && t.state==='free');
+  const capacity=table.seats+available.filter(t=>extras.includes(t.id)).reduce((sum,t)=>sum+t.seats,0);
+  return <Dialog title={'Asignar '+table.name} onClose={onClose}>
+    <form className="stack" onSubmit={e=>{e.preventDefault();onAssign({guests:Number(guests),extraTableIds:extras})}}>
+      <label>Número de clientes<input type="number" min="1" max={capacity} required value={guests} onChange={e=>setGuests(e.target.value)}/></label>
+      {(Number(guests)>table.seats||extras.length>0)&&<fieldset><legend>Fusionar con mesas disponibles</legend>
+        {available.length===0&&<p className="muted">No hay otras mesas disponibles.</p>}
+        {available.map(t=><label key={t.id} className="check"><input type="checkbox" checked={extras.includes(t.id)} onChange={e=>setExtras(e.target.checked?[...extras,t.id]:extras.filter(id=>id!==t.id))}/>{t.name} · {t.zone} · {t.seats} lugares</label>)}
+      </fieldset>}
+      <p className="muted">Capacidad seleccionada de {capacity} personas.</p>
+      <button className="primary" disabled={busy||Number(guests)<1||Number(guests)>capacity}>Asignar mesa</button>
+    </form>
+  </Dialog>;
+}
 function Tables({cash,user,report,onOpen}){
   const [tables,refresh]=useFeed('/tables',report);
   const [zone,setZone]=useState('Todas'),[search,setSearch]=useState(''),[pending,setPending]=useState(false);
-  const shown=tables.filter(t=>(!cash||t.order_id)&&(zone==='Todas'||zone===t.zone)&&t.name.toLowerCase().includes(search.toLowerCase()));
-  const counts=[['free','Disponibles'],['occupied','Ocupadas'],['ready','Listas']];
-  async function select(t){
+  const [selected,setSelected]=useState(null);
+  const shown=tables.filter(t=>(!cash||(t.order_status==='open'&&t.id===t.primary_table_id))&&(zone==='Todas'||zone===t.zone)&&t.name.toLowerCase().includes(search.toLowerCase()));
+  const counts=[['free','Disponibles'],['assigned','Asignadas'],['pending','Órdenes pendientes'],['placed','Órdenes realizadas'],['delivered','Órdenes entregadas'],['cleaning','Pendientes de limpieza']];
+  async function assign(body){
     setPending(true);
     try{
-      const id=t.order_id || (await api('/tables/'+t.id+'/open',{})).id;
-      onOpen({...t,order_id:id});
-    }catch(e){report(e.message)}finally{setPending(false)}
+      await api('/tables/'+selected.id+'/open',body);
+      setSelected(null);
+      refresh();
+    }catch(e){report(e.message);refresh()}finally{setPending(false)}
   }
   return <>
     <header className="page-head"><div><p className="eyebrow">{cash?'COBROS':'OPERACIÓN'}</p><h1>{cash?'Caja':'Mapa de mesas'}</h1><p>{cash?'Selecciona una cuenta abierta para registrar el cobro.':'Consulta el estado del salón y administra los pedidos.'}</p></div><button className="secondary" onClick={refresh}><RefreshCw size={16}/> Actualizar</button></header>
@@ -74,7 +92,8 @@ function Tables({cash,user,report,onOpen}){
       <div className="stat"><span className="status-icon all"><Grid2X2 size={20}/></span><div><span>Total de mesas</span><strong>{tables.length}</strong></div></div>
     </div>}
     <section className="floor"><div className="floor-tools"><div className="tabs" aria-label="Zonas">{['Todas',...new Set(tables.map(t=>t.zone))].map(z=><button key={z} aria-pressed={zone===z} className={zone===z?'selected':''} onClick={()=>setZone(z)}>{z}</button>)}</div><label className="search"><Search size={17}/><input aria-label="Buscar mesa" placeholder="Buscar mesa…" value={search} onChange={e=>setSearch(e.target.value)}/></label></div>
-    {shown.length ? [...new Set(shown.map(t=>t.zone))].map(z=><div className="zone" key={z}><div className="zone-head"><h2>{z}</h2><span>{shown.filter(t=>t.zone===z).length} mesas</span></div><div className="table-grid">{shown.filter(t=>t.zone===z).map(t=><button className={'table-card '+t.state} key={t.id} disabled={pending||(!t.order_id&&user.role==='cajero')} onClick={()=>select(t)}><div className="row between"><span className="table-icon"><Armchair size={21}/></span><Badge state={t.state}/></div><strong>{t.name}</strong><div className="row between"><span className="row muted"><Users size={15}/>{t.seats} personas</span>{t.order_id?<b>{money(t.total)}</b>:<ArrowRight size={16} className="card-arrow"/>}</div></button>)}</div></div>):<Empty icon={Armchair} title={cash?'Sin cuentas para mostrar':'Sin mesas para mostrar'} detail="Cambia la zona o ajusta tu búsqueda."/>}</section>
+    {shown.length ? [...new Set(shown.map(t=>t.zone))].map(z=><div className="zone" key={z}><div className="zone-head"><h2>{z}</h2><span>{shown.filter(t=>t.zone===z).length} mesas</span></div><div className="table-grid">{shown.filter(t=>t.zone===z).map(t=><button className={'table-card '+t.state} key={t.id} disabled={pending||(!t.order_id&&user.role==='cajero')} onClick={()=>t.order_id?onOpen({...t,name:tables.filter(m=>m.order_id===t.order_id).map(m=>m.name).join(' + ')}):setSelected(t)}><div className="row between"><span className="table-icon"><Armchair size={21}/></span><Badge state={t.state}/></div><strong>{t.name}</strong><div className="row between"><span className="row muted"><Users size={15}/>{t.seats} lugares</span>{t.order_id?<b>{money(t.total)}</b>:<ArrowRight size={16} className="card-arrow"/>}</div>{t.order_id&&<small>{t.guests ? t.guests+' clientes · ' : ''}Cuenta #{t.order_id}</small>}</button>)}</div></div>):<Empty icon={Armchair} title={cash?'Sin cuentas para mostrar':'Sin mesas para mostrar'} detail="Cambia la zona o ajusta tu búsqueda."/>}</section>
+    {selected&&<TableAssignment table={selected} tables={tables} busy={pending} onClose={()=>{if(!pending)setSelected(null)}} onAssign={assign}/>}
   </>;
 }
 function ProductDialog({product,onClose,add,busy}){
@@ -120,7 +139,7 @@ function Account({table,user,report,notify,onBack,cash}){
   const total=order.items.reduce((s,i)=>s+i.price*i.quantity,0),drafts=order.items.some(i=>i.state==='draft'),open=order.status==='open';
   return <>
     <button className="back-link" onClick={onBack}><ArrowLeft size={17}/> {cash?'Volver a caja':'Volver a mesas'}</button>
-    <header className="page-head"><div><p className="eyebrow">{table.zone}</p><h1>{table.name}</h1><p>Cuenta #{order.id} · {open?'Abierta':'Cobrada'}</p></div>{open&&editing&&!order.items.length&&<button className="secondary" disabled={busy} onClick={()=>act(()=>api(path,undefined,'DELETE'),onBack)}>Liberar mesa</button>}</header>
+    <header className="page-head"><div><p className="eyebrow">{table.zone}</p><h1>{table.name}</h1><p>Cuenta #{order.id} · {open?'Abierta':'Cobrada'}{order.guests?' · '+order.guests+' clientes':''}</p></div>{open&&editing&&!order.items.length&&<button className="secondary" disabled={busy} onClick={()=>act(()=>api(path,undefined,'DELETE'),onBack)}>Liberar mesa</button>}{!open&&editing&&!order.cleaned_at&&order.items.every(i=>i.state==='served')&&<button className="primary" disabled={busy} onClick={()=>act(()=>api(path+'/clean',{}),onBack)}>Marcar como limpia</button>}</header>
     <div className={'account '+(editing&&!cash&&open?'split':'')}>
       {editing&&!cash&&open&&<section className="panel"><h2>Menú</h2><div className="tabs">{['Todos',...new Set(products.map(p=>p.category))].map(c=><button key={c} className={category===c?'selected':''} onClick={()=>setCategory(c)}>{c}</button>)}</div><div className="menu-grid">{products.filter(p=>category==='Todos'||p.category===category).map(p=><button key={p.id} className="menu-card" onClick={()=>setProduct(p)}><span>{p.category}</span><strong>{p.name}</strong><div className="row between"><b>{money(p.price)}</b><Plus size={18}/></div></button>)}</div></section>}
       <section className="panel"><h2>Pedido</h2>

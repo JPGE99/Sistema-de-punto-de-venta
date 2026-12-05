@@ -21,9 +21,19 @@ function tx(fn) {
 const hash = token => createHash('sha256').update(token).digest('hex');
 const demo = process.env.POS_MODE !== 'production';
 tx(() => {
-  if (!all('PRAGMA table_info(orders)').some(column=>column.name==='paid_by')) {
+  const columns=all('PRAGMA table_info(orders)').map(column=>column.name);
+  if (!columns.includes('paid_by')) {
     db.exec('ALTER TABLE orders ADD COLUMN paid_by INTEGER REFERENCES users');
   }
+  if (!columns.includes('guests')) db.exec('ALTER TABLE orders ADD COLUMN guests INTEGER CHECK(guests>0)');
+  if (!columns.includes('cleaned_at')) {
+    db.exec('ALTER TABLE orders ADD COLUMN cleaned_at TEXT');
+    db.exec("UPDATE orders SET cleaned_at=COALESCE(paid_at,CURRENT_TIMESTAMP) WHERE status='paid'");
+  }
+  db.exec(`CREATE VIEW IF NOT EXISTS active_table_accounts AS
+    SELECT table_id,id AS order_id FROM orders WHERE cleaned_at IS NULL
+    UNION ALL
+    SELECT x.table_id,x.order_id FROM order_extra_tables x JOIN orders o ON o.id=x.order_id WHERE o.cleaned_at IS NULL`);
 });
 tx(() => {
   for (const [username, name] of [['admin','Administrador'],['mesero','Mesero'],['cajero','Cajero'],['cocina','Cocina']]) {
@@ -92,17 +102,41 @@ app.post('/api/logout',(req,res)=>{
   res.clearCookie(cookieName,cookieOptions).json({});
 });
 app.get('/api/tables',permit('mesero','cajero'),(req,res)=>res.json(all(`
-SELECT t.*,o.id AS order_id, COALESCE(SUM(i.price*i.quantity),0) AS total,
-CASE WHEN COUNT(i.id)>0 AND SUM(i.state IN ('ready','served'))=COUNT(i.id) THEN 'ready'
-WHEN o.id IS NOT NULL THEN 'occupied' ELSE 'free' END AS state
-FROM dining_tables t LEFT JOIN orders o ON t.id=o.table_id AND o.status='open'
+SELECT t.*,o.id AS order_id,o.table_id AS primary_table_id,o.status AS order_status,o.guests,
+COALESCE(SUM(i.price*i.quantity),0) AS total,
+CASE WHEN o.id IS NULL THEN 'free'
+WHEN o.status='paid' AND SUM(i.state='served')=COUNT(i.id) THEN 'cleaning'
+WHEN COUNT(i.id)=0 THEN 'assigned'
+WHEN SUM(i.state='draft')>0 THEN 'pending'
+WHEN SUM(i.state='served')=COUNT(i.id) THEN 'delivered'
+ELSE 'placed' END AS state
+FROM dining_tables t LEFT JOIN active_table_accounts a ON a.table_id=t.id
+LEFT JOIN orders o ON o.id=a.order_id
 LEFT JOIN items i ON i.order_id=o.id GROUP BY t.id ORDER BY t.id`)));
 app.get('/api/products',permit('mesero'),(req,res)=>res.json(all('SELECT * FROM products ORDER BY id').map(p=>({...p,modifiers:JSON.parse(p.modifiers)}))));
 app.post('/api/tables/:id/open',permit('mesero'),(req,res)=>res.json(tx(()=>{
-  const table=get('SELECT id FROM dining_tables WHERE id=?',req.params.id);
+  const table=get('SELECT id,seats FROM dining_tables WHERE id=?',req.params.id);
   if (!table) fail(404,'Mesa inexistente.');
-  return get("SELECT id FROM orders WHERE table_id=? AND status='open'",table.id) ||
-    {id:Number(run('INSERT INTO orders(table_id,user_id) VALUES(?,?)',table.id,req.user.id).lastInsertRowid)};
+  const {guests,extraTableIds=[]}=req.body || {};
+  check(Number.isInteger(guests) && guests>0,'Indica el número de clientes.');
+  check(Array.isArray(extraTableIds) && extraTableIds.every(id=>Number.isSafeInteger(id)&&id!==table.id)
+    && new Set(extraTableIds).size===extraTableIds.length,'Selección de mesas inválida.');
+  let capacity=0;
+  for (const id of [table.id,...extraTableIds]) {
+    const selected=get('SELECT seats FROM dining_tables WHERE id=?',id);
+    if (!selected || get('SELECT order_id FROM active_table_accounts WHERE table_id=?',id)) fail(409,'Una de las mesas ya no está disponible.');
+    capacity+=selected.seats;
+  }
+  check(guests<=capacity,'La capacidad de las mesas es insuficiente.');
+  const id=Number(run('INSERT INTO orders(table_id,user_id,guests) VALUES(?,?,?)',table.id,req.user.id,guests).lastInsertRowid);
+  for (const tableId of extraTableIds) run('INSERT INTO order_extra_tables VALUES(?,?)',id,tableId);
+  return {id};
+})));
+app.post('/api/orders/:id/clean',permit('mesero'),(req,res)=>res.json(tx(()=>{
+  const changed=run(`UPDATE orders SET cleaned_at=CURRENT_TIMESTAMP WHERE id=? AND status='paid' AND cleaned_at IS NULL
+    AND NOT EXISTS(SELECT 1 FROM items WHERE order_id=orders.id AND state<>'served')`,req.params.id);
+  if (!changed.changes) fail(409,'La cuenta debe estar cobrada y entregada antes de marcar la limpieza.');
+  return {};
 })));
 app.get('/api/orders/:id',permit('mesero','cajero'),(req,res)=>{
   const order=get('SELECT * FROM orders WHERE id=?',req.params.id);
