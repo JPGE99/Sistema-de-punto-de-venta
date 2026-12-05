@@ -2,6 +2,8 @@
 
 Punto de venta de restaurante en español. Incluye mapa de mesas por zona, captura de pedidos, pantalla de cocina, cobro dividido y reportes de ventas en MXN.
 
+La [documentación técnica y de pruebas](Documentación/sistema.json) describe los flujos, permisos, migraciones y contratos de la rama experimental.
+
 ## 1. Arquitectura
 
 React renderiza una interfaz adaptable a escritorio, tablet y móvil. Tailwind participa en la compilación de estilos y Vite sirve el frontend en desarrollo. Express sirve la API y el frontend desde el mismo origen. SQLite guarda los datos en `data/pos.sqlite` mediante el módulo integrado de Node.js. Las vistas de operación consultan el estado cada cuatro segundos y se pueden actualizar manualmente.
@@ -44,10 +46,11 @@ Abre [Mesa POS](http://127.0.0.1:3000). La base de demostración incluye doce me
 
 Los cuatro usuarios de demostración usan la contraseña `Mesa2026!`. Para simular estaciones simultáneas, usa perfiles de navegador separados o usa Admin para recorrer todas las vistas.
 
-1. Abre una mesa, selecciona un producto y añade modificadores o notas.
-2. Envía las partidas a cocina. En Cocina, inicia la preparación y marca la partida como lista.
-3. Registra la entrega y abre la cuenta en Caja. Para dividir el consumo, ajusta el importe inicial y agrega otro pago. Puedes registrar efectivo, tarjeta o transferencia con propina por cada pago.
-4. Abre Reportes y elige el periodo para consultar ventas, propinas, cuentas y totales por método.
+1. Selecciona una mesa disponible, indica cuántos clientes llegaron y pulsa **Asignar mesa**. Si hace falta más capacidad, selecciona las mesas adicionales en el mismo diálogo.
+2. Abre la cuenta, agrega platillos con sus modificadores o notas y envíalos a cocina. Cuando todas las partidas estén listas o entregadas, **Pedidos listos** muestra las que falta entregar. Puedes abrir esa pantalla en un monitor externo.
+3. Registra la entrega y cobra en Caja. Puedes dividir el consumo entre métodos, registrar propina y ver el cambio en efectivo. Una vez cobrada y entregada la cuenta, marca la mesa como limpia para liberarla.
+4. En **Reportes**, elige las fechas y aplica los filtros. Consulta **Gráficas y tablas** o descarga el conjunto filtrado con **Exportar CSV**.
+5. Como Admin, abre **Menú** para añadir, editar, retirar o volver a publicar platillos. Puedes pegar una URL HTTPS de la imagen y escribir un modificador por línea.
 
 En Reportes, Admin también ve las aperturas por usuario y mesa, y los cobros por usuario con ventas y propinas. Las aperturas se filtran por su fecha de creación y los cobros por su fecha de pago. Una cuenta vacía que se libera se elimina del registro operativo y queda fuera de la métrica. Si un cobro anterior a esta función carece de cajero asociado, aparece como «Sin cajero registrado».
 
@@ -71,6 +74,6 @@ npm.cmd run build
 npm.cmd test
 ```
 
-El cobro registra pagos que se efectuaron en la terminal o por fuera del sistema. La aplicación incluye un menú inicial y requiere edición de los datos para personalizar ese catálogo y la distribución del salón.
+El cobro registra pagos que se efectuaron en la terminal o por fuera del sistema. La aplicación incluye un menú inicial editable desde Admin. Para personalizar la distribución del salón, edita las mesas en la base de datos.
 
 Para servir la compilación localmente, configura `POS_STATIC=1` y ejecuta `npm.cmd start` en PowerShell. Para usarlo desde tablets en otra máquina y con datos reales, usa HTTPS mediante un proxy inverso y `POS_MODE=production`. Define `POS_DB` con una ruta de base nueva y persistente y configura `POS_PASSWORD_ADMIN`, `POS_PASSWORD_MESERO`, `POS_PASSWORD_CAJERO` y `POS_PASSWORD_COCINA` con contraseñas de al menos doce caracteres antes del primer arranque. Estas variables crean cuentas faltantes. Usa `HOST` y `PORT` para ajustar la escucha según la ubicación del proxy.

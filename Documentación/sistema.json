@@ -1,0 +1,217 @@
+{
+  "proyecto": "Mesa POS",
+  "rama": "codex/implementaciones-experimentales",
+  "baseGit": "fa2d1a8",
+  "arquitectura": {
+    "cliente": "src.jsx renderiza las estaciones de Mesas, Cocina, Pedidos listos, Caja, Reportes y Menú. style.css define el diseño responsive. Los feeds se actualizan cada cuatro segundos.",
+    "servidor": "server.js carga schema.sql y aplica migraciones incrementales de columnas en una transacción SQLite. Express valida entradas y roles antes de escribir. Vite sirve el cliente en desarrollo. La compilación estática se sirve con POS_STATIC=1.",
+    "sesiones": "Cookie HTTP-only, con token aleatorio almacenado como hash. Los roles disponibles son admin, mesero, cajero y cocina. passwords.js centraliza scrypt. usuarios.js administra cuentas desde una terminal interactiva.",
+    "persistencia": "SQLite con WAL y claves foráneas. POS_DB permite elegir el archivo por restaurante. Ejecutar una instancia por negocio. Las pruebas HTTP crean una base temporal y la eliminan al terminar.",
+    "ejecucion": [
+      "npm.cmd ci",
+      "npm.cmd run dev",
+      "Abrir http://127.0.0.1:3000",
+      "npm.cmd run build",
+      "npm.cmd test"
+    ],
+    "archivosDeDatos": "No se versionan data/, .env, dist/ ni node_modules/. Para evaluar la rama con datos existentes, usa una copia consistente de la base y configura POS_DB antes de arrancar."
+  },
+  "flujos": {
+    "mesas": {
+      "roles": "Admin o Mesero asigna, fusiona y confirma la limpieza. Caja consulta cuentas abiertas y solo muestra la mesa principal de una fusión.",
+      "pasos": [
+        "Seleccionar mesa disponible, introducir el número de clientes y pulsar Asignar mesa.",
+        "Si la capacidad es insuficiente, seleccionar otras mesas disponibles. Todos los integrantes comparten una sola cuenta y el mismo número de clientes.",
+        "Capturar partidas y enviar a cocina. Marcar su entrega desde el pedido o la pantalla de cocina.",
+        "Después de pagar y entregar las partidas, marcar la limpieza desde la cuenta de cualquier mesa del grupo."
+      ],
+      "estados": {
+        "free": "Disponible",
+        "assigned": "Cuenta abierta sin partidas",
+        "pending": "Orden con al menos una partida sin enviar",
+        "placed": "Orden enviada con partidas pendientes de entrega",
+        "delivered": "Todas las partidas entregadas y cuenta pendiente de cobro",
+        "cleaning": "Cuenta pagada y entregada, a la espera de limpieza"
+      },
+      "integridad": "BEGIN IMMEDIATE serializa asignaciones simultáneas. Se valida la capacidad combinada y la disponibilidad. La vista active_table_accounts vincula mesa principal y adicionales hasta la limpieza. Cancelar una asignación vacía libera el grupo completo.",
+      "api": [
+        "GET /api/tables",
+        "POST /api/tables/:id/open {guests,extraTableIds}",
+        "DELETE /api/orders/:id (solo vacía)",
+        "POST /api/orders/:id/clean"
+      ]
+    },
+    "cocinaYEntrega": {
+      "estados": [
+        "draft",
+        "queued",
+        "preparing",
+        "ready",
+        "served"
+      ],
+      "flujo": "Cada envío registra el usuario autenticado en items.sent_by. La vista externa presenta cuentas cuyas partidas están listas o entregadas, mostrando únicamente las partidas aún por entregar. Agrupa las visibles por cuenta y usuario que envió la comanda.",
+      "pantalla": "Desde Pedidos listos, abrir Pantalla externa en otra pestaña o acceder a /?pantalla=listos en el monitor. Requiere una sesión autorizada de Admin, Mesero o Cocina. Admin puede asignar colores. Una comanda anterior sin remitente registrado usa el usuario que abrió la cuenta.",
+      "api": [
+        "POST /api/orders/:id/send",
+        "GET /api/kitchen",
+        "POST /api/items/:id/state",
+        "GET /api/ready",
+        "GET /api/staff-colors",
+        "PATCH /api/staff-colors/:id {color}"
+      ]
+    },
+    "catalogo": {
+      "roles": "Solo Admin modifica el catálogo. Mesero y Admin consultan y agregan productos activos al pedido.",
+      "flujo": "Menú permite crear o editar nombre, categoría, precio, modificadores y URL HTTPS de la foto. Retirar oculta el platillo en nuevos pedidos. Publicar vuelve a habilitarlo. Las partidas históricas y sus referencias se conservan.",
+      "imagen": "El menú inicial usa un marcador visual hasta que Admin carga una URL. El navegador recupera la foto remota, sin enviar el encabezado Referer. Una URL vacía o inaccesible muestra el marcador.",
+      "precios": "La base guarda centavos. Una edición de precio cierra la versión anterior y crea una nueva. Cada partida captura nombre, precio y versión. Las versiones usan marcas UTC ISO; una vigencia histórica desconocida se identifica como tal. Para ediciones directas en SQLite, la detección de precio ocurre al crear la siguiente partida.",
+      "api": [
+        "GET /api/products",
+        "GET /api/menu",
+        "POST /api/menu",
+        "PUT /api/menu/:id",
+        "PATCH /api/menu/:id/availability {active}",
+        "POST /api/orders/:id/items",
+        "DELETE /api/orders/:id/items/:item"
+      ]
+    },
+    "cobro": {
+      "roles": "Admin y Cajero registran uno o varios métodos con propinas separadas. El usuario autenticado queda en orders.paid_by.",
+      "reglas": "El consumo se calcula a partir de los precios capturados. Solo efectivo puede generar cambio y debe contribuir al consumo. Se agrupan los renglones de efectivo y se deduce el cambio antes de guardar payments.amount. orders.cash_change guarda lo devuelto. Consumo, propinas y cambio se tratan como importes distintos.",
+      "ejemplo": {
+        "consumoCentavos": 54000,
+        "efectivoRecibidoCentavos": 55000,
+        "cambioCentavos": 1000,
+        "ventaNetaCentavos": 54000,
+        "propinaCentavos": 0
+      },
+      "integridad": "La inserción de pagos y el cierre se hacen en la misma transacción. Un segundo intento de cobrar la misma cuenta recibe HTTP 409. Caja permite cobrar cuando todas las partidas se han enviado. La mesa se mantiene asignada hasta la entrega y la limpieza.",
+      "api": [
+        "POST /api/orders/:id/pay {payments:[{method,amount,tip}]}"
+      ]
+    },
+    "reportes": {
+      "filtros": {
+        "fechas": "La UI usa días de la zona horaria del navegador y envía un intervalo UTC con límite final exclusivo.",
+        "usuario": "Admin puede filtrar por el usuario que cobró.",
+        "metodo": "Incluye cuentas con al menos un pago del método elegido.",
+        "platillo": "Incluye cuentas con al menos una partida del platillo elegido; el desglose por platillo muestra solo el seleccionado cuando se aplica."
+      },
+      "totales": "Los totales generales, por método y por día reflejan la cuenta completa cuando coincide. Ventas excluye propinas y cambio. Clientes suma guests una vez por cuenta aun si hay varios pagos o mesas. Las cuentas sin registro de aforo aparecen aparte.",
+      "vigencias": "El desglose muestra precio, vigencia, unidades e ingresos según el precio capturado. Las partidas anteriores a la migración aparecen con precio real y fechas de ventas registradas; los límites de vigencia exactos pueden faltar.",
+      "graficas": "La pestaña Gráficas y tablas muestra barras por día y método, con una tabla diaria de cuentas, clientes, ventas y propinas. El día se determina en la zona horaria del navegador.",
+      "exportacion": "Exportar CSV descarga el conjunto filtrado en UTF-8 con BOM. Incluye criterios, totales, métodos, cuentas cobradas, productos y vigencias. Campos de identidad y aperturas se incluyen para Admin. Los campos de texto que podrían interpretarse como fórmulas se neutralizan.",
+      "actividad": "Los cobros de la sección de Admin responden a todos los filtros. Las aperturas se muestran por fecha de creación y responden al intervalo elegido. Las cuentas vacías liberadas se eliminan y quedan fuera de esa métrica.",
+      "api": [
+        "GET /api/reports?from=<UTC>&to=<UTC>&seller=<id>&method=<metodo>&product=<id>"
+      ]
+    }
+  },
+  "migracion": {
+    "tablasNuevas": [
+      "order_extra_tables",
+      "product_prices"
+    ],
+    "vistaNueva": "active_table_accounts",
+    "columnas": {
+      "orders": [
+        "guests",
+        "cleaned_at",
+        "cash_change"
+      ],
+      "items": [
+        "sent_by",
+        "price_version_id"
+      ],
+      "products": [
+        "active",
+        "image_url"
+      ],
+      "users": [
+        "color"
+      ]
+    },
+    "compatibilidad": [
+      "Se conservan los pagos y los precios capturados anteriormente.",
+      "Las cuentas ya pagadas antes de la migración se consideran liberadas.",
+      "El total de clientes de una cuenta anterior queda desconocido.",
+      "Los productos anteriores reciben una versión inicial sin fecha de inicio conocida."
+    ]
+  },
+  "commits": [
+    [
+      "96a1fce",
+      "Asignación explícita, comensales, fusión, estados y limpieza"
+    ],
+    [
+      "4c8aebc",
+      "Pantalla externa y configuración de colores"
+    ],
+    [
+      "16848aa",
+      "Administración de menú, imágenes y vigencias de precio"
+    ],
+    [
+      "90980f8",
+      "Visibilidad de altas y retiros de partidas"
+    ],
+    [
+      "19bedbd",
+      "Cambio en efectivo con ventas netas"
+    ],
+    [
+      "2b410a4",
+      "Filtros, clientes, ventas por platillo y precios"
+    ],
+    [
+      "6b0575d",
+      "Exportación CSV del reporte filtrado"
+    ],
+    [
+      "9070603",
+      "Gráficas y tabla diaria"
+    ],
+    [
+      "9149f42",
+      "Validación de cuenta lista y prueba de migración"
+    ],
+    [
+      "19fea79",
+      "Distinción visual de estados y controles móviles"
+    ]
+  ],
+  "verificacion": {
+    "correctas": [
+      {
+        "comando": "npm.cmd run build",
+        "detalle": "Compilación de producción de React, Vite y Tailwind."
+      },
+      {
+        "comando": "npm.cmd test",
+        "detalle": "Tres casos: migración SQLite con datos de ejemplo anteriores, flujo HTTP de mesa/comanda/cobro/reportes y formato/exportación CSV."
+      },
+      {
+        "alcanceHTTP": [
+          "Asignación según aforo y rechazo concurrente",
+          "Limpieza y liberación de mesas fusionadas",
+          "Permisos por rol y colores administrables",
+          "Comanda parcial oculta en la pantalla externa",
+          "Cambios y retiro de productos",
+          "Excedente en efectivo, rechazo de excedente con tarjeta y cobro duplicado",
+          "Filtros, clientes y dos versiones de precio con ventas verificadas"
+        ]
+      }
+    ],
+    "fallosDuranteDesarrollo": [
+      {
+        "caso": "Ordenamiento de la consulta de vigencias con UNION ALL",
+        "resultadoInicial": "SQLite rechazó un término ambiguo del ORDER BY; la ruta de reportes devolvió HTTP 500.",
+        "resolucion": "Se ordenó por un alias explícito de la columna de precio. La prueba HTTP volvió a pasar."
+      }
+    ],
+    "pendientesDeVerificacion": [
+      "Recorrido visual manual en tablet y en un monitor externo físico.",
+      "Comprobación de URLs reales de imágenes del catálogo de cada restaurante."
+    ]
+  }
+}
