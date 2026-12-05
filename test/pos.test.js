@@ -3,15 +3,37 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, readFileSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-let server, base;
+let server, base, fixtureDir;
 before(async () => {
+  fixtureDir=mkdtempSync(join(tmpdir(),'mesa-pos-test-'));
+  const database=join(fixtureDir,'legacy.sqlite');
+  const fixture=new DatabaseSync(database);
+  const legacySchema=readFileSync('schema.sql','utf8').split(/\r?\n/)
+    .filter(line=>!/(order_extra_tables|product_prices|current_product_price)/.test(line)).join('\n');
+  try {
+    fixture.exec(legacySchema);
+    fixture.exec(`
+      INSERT INTO users VALUES(99,'anterior','Usuario anterior','mesero','sin-sesion');
+      INSERT INTO dining_tables VALUES(10,'Mesa histórica','Patio',4);
+      INSERT INTO products VALUES(3,'Tacos históricos','Platos fuertes',11000,'[]');
+      INSERT INTO orders(id,table_id,user_id,status,created_at,paid_at)
+        VALUES(100,10,99,'paid','2020-01-01 12:00:00','2020-01-01 12:30:00');
+      INSERT INTO items(id,order_id,product_id,name,price,quantity,modifiers,note,state)
+        VALUES(100,100,3,'Tacos históricos',9500,2,'[]','','served');
+      INSERT INTO payments VALUES(100,100,'efectivo',19000,1000);
+    `);
+  } finally { fixture.close(); }
   const socket = createServer().listen(0,'127.0.0.1');
   await once(socket,'listening');
   const {port} = socket.address();
   await new Promise(resolve=>socket.close(resolve));
   base='http://127.0.0.1:'+port+'/api';
-  server=spawn(process.execPath,['server.js'],{env:{...process.env,PORT:String(port),HOST:'127.0.0.1',POS_DB:':memory:',POS_MODE:'demo',POS_STATIC:'1'},stdio:['ignore','pipe','inherit']});
+  server=spawn(process.execPath,['server.js'],{env:{...process.env,PORT:String(port),HOST:'127.0.0.1',POS_DB:database,POS_MODE:'demo',POS_STATIC:'1'},stdio:['ignore','pipe','inherit']});
   await Promise.race([
     once(server.stdout,'data'),
     once(server,'exit').then(([code])=>{throw new Error('El servidor terminó con código '+code)})
@@ -19,6 +41,10 @@ before(async () => {
 });
 after(async () => {
   if(server && server.exitCode===null) { const closed=once(server,'exit');server.kill();await closed; }
+  if(fixtureDir) {
+    for(const file of readdirSync(fixtureDir)) unlinkSync(join(fixtureDir,file));
+    rmdirSync(fixtureDir);
+  }
 });
 async function request(path,{cookie,body,method=body===undefined?'GET':'POST'}={}) {
   const res=await fetch(base+path,{method,headers:{...(cookie?{Cookie:cookie}:{}),...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
@@ -29,6 +55,20 @@ async function login(username) {
   assert.equal(result.status,200);
   return result.cookie;
 }
+
+test('Una base anterior conserva cobros, mesas y precios históricos tras migrar',async()=>{
+  const admin=await login('admin');
+  const dates=new URLSearchParams({from:'2020-01-01T00:00:00.000Z',to:'2020-01-02T00:00:00.000Z',product:'3'});
+  const report=await request('/reports?'+dates,{cookie:admin});
+  assert.equal(report.status,200);
+  assert.deepEqual(report.data.summary,{orders:1,sales:19000,tips:1000,guests:0,unknownGuests:1});
+  assert.equal(report.data.tickets[0].paid_by,null);
+  assert.equal(report.data.tickets[0].cash_change,0);
+  assert.ok(report.data.prices.some(row=>row.version_id===null&&row.price===9500&&row.sales===19000));
+  const tables=await request('/tables',{cookie:admin});
+  assert.equal(tables.data.find(t=>t.id===10).state,'free');
+  assert.equal(tables.data.find(t=>t.id===10).zone,'Patio');
+});
 
 test('Mesa, comanda, cocina, cobro mixto y reporte con permisos por rol',async()=>{
   assert.equal((await request('/tables')).status,401);
@@ -68,7 +108,12 @@ test('Mesa, comanda, cocina, cobro mixto y reporte con permisos por rol',async()
   assert.deepEqual(queue.data[0].modifiers,['Sin cebolla']);
   const item='/items/'+queue.data[0].id+'/state';
   assert.equal((await request(item,{cookie:cocina,body:{state:'ready'}})).status,409);
+  const unfinished=await request(order+'/items',{cookie:mesero,body:{productId:2,quantity:1,modifiers:[],note:''}});
+  assert.equal(unfinished.status,200);
   for (const state of ['preparing','ready']) assert.equal((await request(item,{cookie:cocina,body:{state}})).status,200);
+  assert.deepEqual((await request('/ready',{cookie:cocina})).data,[]);
+  const draft=unfinished.data.items.find(i=>i.state==='draft');
+  assert.equal((await request(order+'/items/'+draft.id,{cookie:mesero,method:'DELETE'})).status,200);
   const ready=(await request('/ready',{cookie:cocina})).data;
   assert.equal(ready[0].sender,'Mesero');
   assert.equal((await request('/staff-colors/'+ready[0].sender_id,{cookie:mesero,body:{color:'#202020'},method:'PATCH'})).status,403);

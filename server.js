@@ -235,7 +235,9 @@ app.get('/api/ready',permit('mesero','cocina'),(req,res)=>{
   const items=all(`SELECT i.id,i.order_id,i.name,i.quantity,u.id AS sender_id,u.name AS sender,
     u.color,t.name AS table_name FROM items i JOIN orders o ON o.id=i.order_id
     JOIN dining_tables t ON t.id=o.table_id JOIN users u ON u.id=COALESCE(i.sent_by,o.user_id)
-    WHERE i.state='ready' ORDER BY i.sent_at,i.id`);
+    WHERE i.state='ready' AND NOT EXISTS(
+      SELECT 1 FROM items pending WHERE pending.order_id=i.order_id AND pending.state IN ('draft','queued','preparing')
+    ) ORDER BY i.sent_at,i.id`);
   res.json(items.map(item=>({...item,color:staffColor({id:item.sender_id,color:item.color})})));
 });
 app.get('/api/staff-colors',permit(),(req,res)=>res.json(
