@@ -45,18 +45,18 @@ function Login({onLogin}){
   return <main className="login"><div className="login-cover"><Logo/><div><span className="eyebrow">OPERACIÓN DE RESTAURANTE</span><h1>Todo el servicio,<br/>en una sola mesa.</h1></div></div><div className="login-main"><form className="stack" onSubmit={submit}><h1>Iniciar sesión</h1><p className="muted">Accede a tu estación de trabajo.</p><label>Usuario<input autoComplete="username" required value={username} onChange={e=>setUsername(e.target.value)}/></label><label>Contraseña<input type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/></label>{error&&<p role="alert" className="error">{error}</p>}<button className="primary" disabled={busy}>Entrar <ArrowRight size={17}/></button></form></div></main>;
 }
 function useFeed(path,report,empty=[]){
-  const [data,setData]=useState(empty),[version,setVersion]=useState(0);
+  const [data,setData]=useState(empty),[loadedPath,setLoadedPath]=useState(null),[version,setVersion]=useState(0);
   useEffect(()=>{
     let active=true, request=0;
     if(!path)return;
     async function load(){
       const id=++request;
-      try{const result=await api(path);if(active&&id===request)setData(result)}catch(e){if(active&&id===request)report(e.message)}
+      try{const result=await api(path);if(active&&id===request){setData(result);setLoadedPath(path)}}catch(e){if(active&&id===request)report(e.message)}
     }
     load();const timer=setInterval(load,4000);
     return ()=>{active=false;clearInterval(timer)};
   },[path,version,report]);
-  return [data,()=>setVersion(v=>v+1)];
+  return [data,()=>setVersion(v=>v+1),loadedPath===path];
 }
 function TableAssignment({table,tables,busy,onClose,onAssign}){
   const [guests,setGuests]=useState('1'),[extras,setExtras]=useState([]);
@@ -283,22 +283,55 @@ function StaffActivity({activity}){
     </section>
   </section>;
 }
-function Reports({report}){
+const sqlDate=value=>new Date(value.replace(' ','T')+(value.endsWith('Z')?'':'Z'));
+function pricePeriod(row){
+  if (row.version_id===null) {
+    return 'Vigencia sin registrar · ventas '+sqlDate(row.first_sale).toLocaleDateString('es-MX')+' a '+sqlDate(row.last_sale).toLocaleDateString('es-MX');
+  }
+  const time=value=>sqlDate(value).toLocaleString('es-MX');
+  return (row.valid_from?time(row.valid_from):'Inicio sin registrar')+' → '+(row.valid_to?time(row.valid_to):'Vigente');
+}
+function ProductSales({data}){
+  return <div className="account split report-detail">
+    <section className="panel"><h2>Ventas por platillo</h2>
+      {data.products.map(p=><div className="line" key={p.id}><div className="row between"><strong>{p.name}</strong><b>{money(p.sales)}</b></div><p>{p.quantity} unidades</p></div>)}
+      {!data.products.length&&<Empty title="Sin platillos"/>}
+    </section>
+    <section className="panel"><h2>Ventas por vigencia de precio</h2>
+      {data.prices.map(p=><div className="line" key={p.product_id+':'+p.version_id+':'+p.price}><div className="row between"><strong>{p.name} · {money(p.price)}</strong><b>{money(p.sales)}</b></div><p>{pricePeriod(p)} · {p.quantity} unidades</p></div>)}
+      {!data.prices.length&&<Empty title="Sin precios para el periodo"/>}
+    </section>
+  </div>;
+}
+function Reports({report,user}){
   const [from,setFrom]=useState(()=>localDay(new Date())),[to,setTo]=useState(from);
-  const valid=from&&to&&from<=to;
+  const [seller,setSeller]=useState(''),[method,setMethod]=useState(''),[product,setProduct]=useState('');
+  const start=new Date(from+'T00:00:00'),end=new Date(to+'T00:00:00');
+  const valid=Number.isFinite(+start)&&Number.isFinite(+end)&&start<=end;
   let path=null;
   if(valid){
-    const start=new Date(from+'T00:00:00'),end=new Date(to+'T00:00:00');
     end.setDate(end.getDate()+1);
-    path='/reports?'+new URLSearchParams({from:start.toISOString(),to:end.toISOString()});
+    const params=new URLSearchParams({from:start.toISOString(),to:end.toISOString()});
+    if(seller)params.set('seller',seller);
+    if(method)params.set('method',method);
+    if(product)params.set('product',product);
+    path='/reports?'+params;
   }
-  const [data,refresh]=useFeed(path,report,null);
+  const [data,refresh,current]=useFeed(path,report,null);
   return <><header className="page-head"><div><p className="eyebrow">RESULTADOS</p><h1>Reportes de ventas</h1><p>Consulta ventas cobradas, propinas y métodos de pago.</p></div><button className="secondary" disabled={!valid} onClick={refresh}><RefreshCw size={16}/> Actualizar</button></header>
-  <div className="filters panel"><label>Desde<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>Hasta<input type="date" value={to} min={from} onChange={e=>setTo(e.target.value)}/></label></div>
+  <div className="filters panel"><label>Desde<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>Hasta<input type="date" value={to} min={from} onChange={e=>setTo(e.target.value)}/></label>
+    {user.role==='admin'&&<label>Usuario que cobró<select value={seller} onChange={e=>setSeller(e.target.value)}><option value="">Todos</option>{data?.options.sellers?.map(u=><option key={u.id} value={u.id}>{u.name} (@{u.username})</option>)}</select></label>}
+    <label>Método de pago<select value={method} onChange={e=>setMethod(e.target.value)}><option value="">Todos</option>{Object.entries(methods).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
+    <label>Platillo<select value={product} onChange={e=>setProduct(e.target.value)}><option value="">Todos</option>{data?.options.products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+  </div>
+  {(method||product)&&<p className="muted report-detail">Los totales incluyen la cuenta completa cuando coincide con los filtros. El desglose de platillos se limita al platillo seleccionado.</p>}
   {!valid&&<p className="error">Selecciona un rango válido.</p>}
-  {valid&&data&&<><div className="stats report-stats">{[['Ventas',money(data.summary.sales),BarChart3],['Propinas',money(data.summary.tips),CreditCard],['Cuentas cobradas',data.summary.orders,ReceiptText]].map(([label,value,Icon])=><div className="stat" key={label}><span className="status-icon free"><Icon size={20}/></span><div><span>{label}</span><strong>{value}</strong></div></div>)}</div>
+  {valid&&!current&&<p role="status">Cargando reporte…</p>}
+  {valid&&current&&data&&<><div className="stats report-stats">{[['Ventas',money(data.summary.sales),BarChart3],['Propinas',money(data.summary.tips),CreditCard],['Cuentas cobradas',data.summary.orders,ReceiptText],['Clientes atendidos',data.summary.guests,Users]].map(([label,value,Icon])=><div className="stat" key={label}><span className="status-icon free"><Icon size={20}/></span><div><span>{label}</span><strong>{value}</strong></div></div>)}</div>
+    {data.summary.unknownGuests>0&&<p className="muted report-detail">Cuentas sin número de clientes registrado: {data.summary.unknownGuests}.</p>}
     <div className="account split"><section className="panel"><h2>Ventas por método</h2>{data.methods.length?data.methods.map(m=><div key={m.method} className="line"><div className="row between"><strong>{methods[m.method]}</strong><b>{money(m.sales)}</b></div><p>Propinas {money(m.tips)}</p></div>):<Empty title="Sin pagos en el periodo"/>}</section>
-    <section className="panel"><h2>Cuentas cobradas</h2>{data.tickets.length?data.tickets.map(t=><div className="line" key={t.id}><div className="row between"><strong>#{t.id} · {t.name}</strong><b>{money(t.sales)}</b></div><p>{new Date(t.paid_at.replace(' ','T')+'Z').toLocaleString('es-MX')} · Propina {money(t.tips)}</p>{data.activity&&<p>Abrió @{t.opened_by} · {t.paid_by?'Cobró @'+t.paid_by:'Sin cajero registrado'}</p>}</div>):<Empty title="Sin cuentas en el periodo"/>}</section></div>
+    <section className="panel"><h2>Cuentas cobradas</h2>{data.tickets.length?data.tickets.map(t=><div className="line" key={t.id}><div className="row between"><strong>#{t.id} · {t.name}</strong><b>{money(t.sales)}</b></div><p>{sqlDate(t.paid_at).toLocaleString('es-MX')} · Propina {money(t.tips)}{t.cash_change?' · Cambio '+money(t.cash_change):''}{t.guests?' · '+t.guests+' clientes':''}</p>{data.activity&&<p>Abrió @{t.opened_by} · {t.paid_by?'Cobró @'+t.paid_by:'Sin cajero registrado'}</p>}</div>):<Empty title="Sin cuentas en el periodo"/>}</section></div>
+    <ProductSales data={data}/>
     {data.activity&&<StaffActivity activity={data.activity}/>}
   </>}
   </>;
@@ -329,7 +362,7 @@ function App(){
       {(view==='tables'||view==='cash')&&(table?<Account key={table.order_id} table={table} user={user} cash={view==='cash'} report={report} notify={notify} onBack={()=>setTable(null)}/>:<Tables key={view} cash={view==='cash'} user={user} report={report} onOpen={setTable}/>)}
       {view==='kitchen'&&<Kitchen report={report}/>}
       {view==='ready'&&<ReadyBoard report={report} user={user}/>}
-      {view==='reports'&&<Reports report={report}/>}
+      {view==='reports'&&<Reports report={report} user={user}/>}
       {view==='menu'&&<MenuAdmin report={report} notify={notify}/>}
     </main></div>
     {toast&&<div role={toast.error?'alert':'status'} className={'toast '+(toast.error?'error':'')}>{toast.message}<button className="icon" aria-label="Cerrar aviso" onClick={()=>setToast(null)}><X size={16}/></button></div>}
