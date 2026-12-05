@@ -74,6 +74,13 @@ h2 {font-size:18px;font-weight:700;letter-spacing:-.02em}
 p.report-detail {margin-bottom:12px}
 div.report-detail {margin-top:14px}
 .report-actions {flex-wrap:wrap;justify-content:flex-end}
+.tabs.report-detail {margin-bottom:10px}
+.chart-list {display:grid;gap:12px;font-size:13px;margin-top:12px}
+.chart-track {height:9px;margin-top:5px;border-radius:9px;background:#edf1e9;overflow:hidden}
+.chart-track span {display:block;height:100%;border-radius:9px;background:#517e56}
+.report-table-wrap {overflow:auto}
+.report-table {width:100%;font-size:13px;text-align:left;white-space:nowrap}
+.report-table :is(th,td) {padding:9px;border-bottom:1px solid #e9ede6}
 .staff-activity,.staff-openings {margin-top:14px}
 .staff-activity h3 {font-size:14px;font-weight:700;margin:8px 0}
 .ready-ticket {border-inline-start:6px solid}

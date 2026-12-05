@@ -304,9 +304,45 @@ function ProductSales({data}){
     </section>
   </div>;
 }
+function ReportChart({title,rows}){
+  const max=rows.reduce((largest,row)=>Math.max(largest,row.sales),0);
+  return <section className="panel"><h2>{title}</h2>
+    {max===0?<Empty title="Sin ventas en el periodo"/>:<ul className="chart-list">{rows.map(row=><li key={row.label}>
+      <div className="row between"><strong>{row.label}</strong><span>{money(row.sales)}</span></div>
+      <div className="chart-track" aria-hidden="true"><span style={{width:100*row.sales/max+'%'}}/></div>
+    </li>)}</ul>}
+  </section>;
+}
+function ReportCharts({data}){
+  const days=new Map();
+  for (const ticket of data.tickets) {
+    const day=localDay(sqlDate(ticket.paid_at));
+    const row=days.get(day)??{label:day,sales:0,tips:0,orders:0,guests:0};
+    row.sales+=ticket.sales;
+    row.tips+=ticket.tips;
+    row.orders++;
+    row.guests+=ticket.guests??0;
+    days.set(day,row);
+  }
+  const timeline=[...days.values()].sort((a,b)=>a.label.localeCompare(b.label));
+  const paymentRows=data.methods.map(row=>({label:methods[row.method],sales:row.sales}));
+  return <div className="report-detail">
+    <div className="account split">
+      <ReportChart title="Ventas por día" rows={timeline}/>
+      <ReportChart title="Ventas por método" rows={paymentRows}/>
+    </div>
+    <section className="panel report-detail"><h2>Detalle por día</h2>
+      {timeline.length===0?<Empty title="Sin cuentas en el periodo"/>:<div className="report-table-wrap"><table className="report-table">
+        <thead><tr>{['Fecha','Cuentas','Clientes registrados','Ventas','Propinas'].map(name=><th key={name} scope="col">{name}</th>)}</tr></thead>
+        <tbody>{timeline.map(day=><tr key={day.label}><th scope="row">{day.label}</th><td>{day.orders}</td><td>{day.guests}</td><td>{money(day.sales)}</td><td>{money(day.tips)}</td></tr>)}</tbody>
+      </table></div>}
+    </section>
+  </div>;
+}
 function Reports({report,user}){
   const [from,setFrom]=useState(()=>localDay(new Date())),[to,setTo]=useState(from);
   const [seller,setSeller]=useState(''),[method,setMethod]=useState(''),[product,setProduct]=useState('');
+  const [reportView,setReportView]=useState('detail');
   const start=new Date(from+'T00:00:00'),end=new Date(to+'T00:00:00');
   const valid=Number.isFinite(+start)&&Number.isFinite(+end)&&start<=end;
   let path=null;
@@ -343,10 +379,12 @@ function Reports({report,user}){
   {valid&&!current&&<p role="status">Cargando reporte…</p>}
   {valid&&current&&data&&<><div className="stats report-stats">{[['Ventas',money(data.summary.sales),BarChart3],['Propinas',money(data.summary.tips),CreditCard],['Cuentas cobradas',data.summary.orders,ReceiptText],['Clientes atendidos',data.summary.guests,Users]].map(([label,value,Icon])=><div className="stat" key={label}><span className="status-icon free"><Icon size={20}/></span><div><span>{label}</span><strong>{value}</strong></div></div>)}</div>
     {data.summary.unknownGuests>0&&<p className="muted report-detail">Cuentas sin número de clientes registrado: {data.summary.unknownGuests}.</p>}
+    <div className="tabs report-detail" aria-label="Vista de reportes">{[['detail','Detalle'],['charts','Gráficas y tablas']].map(([id,label])=><button key={id} aria-pressed={id===reportView} className={id===reportView?'selected':''} onClick={()=>setReportView(id)}>{label}</button>)}</div>
+    {reportView==='charts'?<ReportCharts data={data}/>:<>
     <div className="account split"><section className="panel"><h2>Ventas por método</h2>{data.methods.length?data.methods.map(m=><div key={m.method} className="line"><div className="row between"><strong>{methods[m.method]}</strong><b>{money(m.sales)}</b></div><p>Propinas {money(m.tips)}</p></div>):<Empty title="Sin pagos en el periodo"/>}</section>
     <section className="panel"><h2>Cuentas cobradas</h2>{data.tickets.length?data.tickets.map(t=><div className="line" key={t.id}><div className="row between"><strong>#{t.id} · {t.name}</strong><b>{money(t.sales)}</b></div><p>{sqlDate(t.paid_at).toLocaleString('es-MX')} · Propina {money(t.tips)}{t.cash_change?' · Cambio '+money(t.cash_change):''}{t.guests?' · '+t.guests+' clientes':''}</p>{data.activity&&<p>Abrió @{t.opened_by} · {t.paid_by?'Cobró @'+t.paid_by:'Sin cajero registrado'}</p>}</div>):<Empty title="Sin cuentas en el periodo"/>}</section></div>
     <ProductSales data={data}/>
-    {data.activity&&<StaffActivity activity={data.activity}/>}
+    {data.activity&&<StaffActivity activity={data.activity}/>}</>}
   </>}
   </>;
 }
