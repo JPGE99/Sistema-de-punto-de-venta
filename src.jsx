@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {Armchair,ArrowLeft,ArrowRight,BarChart3,ChefHat,CircleHelp,Clock3,CreditCard,Grid2X2,LogOut,Plus,ReceiptText,RefreshCw,Search,Send,Users,X} from 'lucide-react';
 import './style.css';
 import {settlement} from './settlement.js';
+import {salesCsv} from './report-export.js';
 
 const money = cents => new Intl.NumberFormat('es-MX',{style:'currency',currency:'MXN'}).format(cents/100);
 const status = {free:'Disponible',assigned:'Mesa asignada',pending:'Orden pendiente',placed:'Orden realizada',delivered:'Orden entregada',cleaning:'Pendiente de limpieza',ready:'Lista',draft:'Sin enviar',queued:'En cola',preparing:'En preparación',served:'Entregado'};
@@ -318,7 +319,20 @@ function Reports({report,user}){
     path='/reports?'+params;
   }
   const [data,refresh,current]=useFeed(path,report,null);
-  return <><header className="page-head"><div><p className="eyebrow">RESULTADOS</p><h1>Reportes de ventas</h1><p>Consulta ventas cobradas, propinas y métodos de pago.</p></div><button className="secondary" disabled={!valid} onClick={refresh}><RefreshCw size={16}/> Actualizar</button></header>
+  function exportCsv(){
+    const selectedSeller=data.options.sellers?.find(person=>String(person.id)===seller);
+    const csv=salesCsv(data,{from,to,seller:selectedSeller?.username||'Todos',method:methods[method]||'Todos',
+      product:data.options.products.find(dish=>String(dish.id)===product)?.name||'Todos'});
+    const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+    const download=document.createElement('a');
+    download.href=url;
+    download.download='ventas-'+from+'-'+to+'.csv';
+    download.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+  return <><header className="page-head"><div><p className="eyebrow">RESULTADOS</p><h1>Reportes de ventas</h1><p>Consulta ventas cobradas, propinas y métodos de pago.</p></div><div className="row report-actions">
+    <button className="secondary" aria-label="Actualizar" disabled={!valid} onClick={refresh}><RefreshCw size={16}/> Actualizar</button>
+    <button className="primary" disabled={!valid||!current||!data} onClick={exportCsv}>Exportar CSV</button></div></header>
   <div className="filters panel"><label>Desde<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>Hasta<input type="date" value={to} min={from} onChange={e=>setTo(e.target.value)}/></label>
     {user.role==='admin'&&<label>Usuario que cobró<select value={seller} onChange={e=>setSeller(e.target.value)}><option value="">Todos</option>{data?.options.sellers?.map(u=><option key={u.id} value={u.id}>{u.name} (@{u.username})</option>)}</select></label>}
     <label>Método de pago<select value={method} onChange={e=>setMethod(e.target.value)}><option value="">Todos</option>{Object.entries(methods).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>

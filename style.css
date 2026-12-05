@@ -73,6 +73,7 @@ h2 {font-size:18px;font-weight:700;letter-spacing:-.02em}
 .filters label {max-width:100%}
 p.report-detail {margin-bottom:12px}
 div.report-detail {margin-top:14px}
+.report-actions {flex-wrap:wrap;justify-content:flex-end}
 .staff-activity,.staff-openings {margin-top:14px}
 .staff-activity h3 {font-size:14px;font-weight:700;margin:8px 0}
 .ready-ticket {border-inline-start:6px solid}
