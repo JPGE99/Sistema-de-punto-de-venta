@@ -1,0 +1,114 @@
+/* ============================================================
+   AJUSTES RESPONSIVOS DE LA INTERFAZ
+   ============================================================ */
+
+@media (max-width: 1100px) {
+  .shell {
+    grid-template-columns: 174px minmax(0, 1fr);
+  }
+  .table-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .content {
+    padding-inline: 22px;
+  }
+}
+@media (max-width: 850px) {
+  .shell {
+    grid-template-columns: 66px minmax(0, 1fr);
+  }
+  .sidebar {
+    padding: 18px 8px;
+  }
+  .sidebar .brand {
+    padding: 0;
+    justify-content: center;
+  }
+  .sidebar .brand > div:last-child,
+  .sidebar button span,
+  .side-section {
+    display: none;
+  }
+  .sidebar nav {
+    margin-top: 30px;
+  }
+  .sidebar button {
+    justify-content: center;
+    padding: 0;
+  }
+  .kitchen-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 620px) {
+  .shell {
+    grid-template-columns: 1fr;
+  }
+  .sidebar {
+    position: static;
+    height: auto;
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    padding: 8px;
+  }
+  .sidebar nav,
+  .side-footer {
+    display: flex;
+    gap: 3px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .sidebar button {
+    width: 40px;
+  }
+  .sidebar .brand-mark {
+    height: 37px;
+    width: 37px;
+  }
+  .topbar {
+    min-height: 55px;
+  }
+  .content {
+    padding: 22px 12px;
+  }
+  .page-head {
+    align-items: start;
+  }
+  .page-head .secondary {
+    font-size: 0;
+    min-width: 42px;
+    padding: 8px;
+    gap: 0;
+  }
+  .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .stat {
+    padding: 8px;
+    gap: 7px;
+  }
+  .table-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .floor,
+  .panel {
+    padding: 12px;
+  }
+  .kitchen-grid,
+  .account.split {
+    grid-template-columns: 1fr;
+  }
+  .login {
+    grid-template-columns: 1fr;
+  }
+  .login-cover {
+    gap: 26px;
+  }
+  .top-date {
+    font-size: 11px;
+  }
+}

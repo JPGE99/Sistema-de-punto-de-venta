@@ -1,0 +1,229 @@
+/* ============================================================
+   TEMA, ESTRUCTURA, NAVEGACIÓN Y CONTROLES
+   ============================================================ */
+
+@theme {
+  --color-pine: #1b2b23;
+  --color-paper: #f7f8f4;
+  --color-ink: #202b25;
+}
+:root {
+  /* Colores compartidos por navegación, formularios y paneles. */
+  --pos-accent: #d9edb9;
+  --pos-divider: #e9ede6;
+
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  color: var(--color-ink);
+  background: var(--color-paper);
+  font-synthesis: none;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid #729b68;
+  outline-offset: 3px;
+}
+h1,
+h2,
+p {
+  margin: 0;
+}
+h1 {
+  font-size: clamp(32px, 4vw, 48px);
+  line-height: 1.08;
+  letter-spacing: -0.055em;
+  font-weight: 730;
+}
+h2 {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.shell {
+  display: grid;
+  grid-template-columns: 222px minmax(0, 1fr);
+  min-height: 100dvh;
+}
+.sidebar {
+  background: var(--color-pine);
+  color: #fff;
+  padding: 29px 16px 20px;
+  display: flex;
+  flex-direction: column;
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  font-size: 27px;
+  line-height: 1;
+  font-weight: 750;
+  letter-spacing: -0.06em;
+  padding: 0 10px;
+}
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 43px;
+  height: 43px;
+  border-radius: 12px;
+  background: var(--pos-accent);
+  color: #263c2a;
+  flex: none;
+}
+.brand span {
+  display: block;
+  font-size: 9px;
+  letter-spacing: 0.13em;
+  color: #a9b8a9;
+  margin-top: 6px;
+  font-weight: 700;
+}
+.side-section {
+  font-size: 10px;
+  letter-spacing: 0.15em;
+  font-weight: 700;
+  color: #a9b8a9;
+  margin: 55px 12px 12px;
+}
+.sidebar nav,
+.side-footer {
+  display: grid;
+  gap: 5px;
+}
+.sidebar button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 46px;
+  padding: 0 12px;
+  border-radius: 9px;
+  color: #d0dcd0;
+  text-align: left;
+  font-weight: 600;
+  font-size: 14px;
+}
+.sidebar button:hover {
+  background: #35483a;
+  color: white;
+}
+.sidebar button.active {
+  background: var(--pos-accent);
+  color: #243727;
+}
+.side-footer {
+  margin-top: auto;
+  border-top: 1px solid #3c4c42;
+  padding-top: 13px;
+}
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 73px;
+  background: #fff;
+  border-bottom: 1px solid #e5e9e0;
+  padding: 0 clamp(18px, 4vw, 48px);
+  font-size: 13px;
+}
+.row {
+  @apply flex items-center gap-2;
+}
+.between {
+  @apply justify-between;
+}
+.top-date {
+  text-transform: capitalize;
+  color: #59675d;
+}
+.profile {
+  gap: 11px;
+}
+.profile strong,
+.profile small {
+  display: block;
+}
+.profile small {
+  color: #68746b;
+}
+.avatar {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #e8efde;
+  color: #38513b;
+  font-weight: 750;
+}
+.content {
+  max-width: 1580px;
+  margin: auto;
+  padding: 36px clamp(18px, 4vw, 48px) 50px;
+}
+.page-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  gap: 15px;
+  margin-bottom: 24px;
+}
+.page-head p:last-child {
+  color: #68746b;
+  margin-top: 9px;
+  font-size: 14px;
+}
+.eyebrow {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.17em;
+  color: #537553;
+  margin-bottom: 9px;
+  text-transform: uppercase;
+}
+.secondary,
+.primary,
+.back-link {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 8px 14px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 680;
+  white-space: nowrap;
+}
+.secondary {
+  background: white;
+  border: 1px solid #dfe5da;
+  color: #354638;
+}
+.secondary:hover {
+  background: #edf2e8;
+}
+.primary {
+  background: #28563a;
+  color: white;
+  border: 1px solid #28563a;
+}
+.primary:hover {
+  background: #1f472f;
+}
+.back-link {
+  color: #395d43;
+  padding-left: 0;
+  margin-bottom: 14px;
+}

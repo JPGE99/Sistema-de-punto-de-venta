@@ -1,0 +1,149 @@
+/* ============================================================
+   FORMULARIOS, DIÁLOGOS, AVISOS Y ACCESO
+   ============================================================ */
+
+.stack {
+  display: grid;
+  gap: 13px;
+  margin-top: 12px;
+}
+label {
+  font-size: 13px;
+  font-weight: 600;
+  display: grid;
+  gap: 5px;
+}
+input,
+select,
+textarea {
+  display: block;
+  min-width: 0;
+  min-height: 43px;
+  padding: 8px 10px;
+  border: 1px solid #dfe5da;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--color-ink);
+  font: inherit;
+}
+textarea {
+  min-height: 78px;
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+}
+.check input {
+  min-height: 0;
+  width: 17px;
+  height: 17px;
+  accent-color: #28563a;
+}
+legend {
+  font-weight: 700;
+  font-size: 13px;
+}
+.icon {
+  display: grid;
+  place-items: center;
+  min-height: 38px;
+  min-width: 38px;
+  border-radius: 8px;
+}
+.icon:hover {
+  background: #eaf1e8;
+}
+.backdrop {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #11231980;
+  z-index: 10;
+  padding: 14px;
+}
+.dialog {
+  width: min(100%, 520px);
+  max-height: 92dvh;
+  overflow: auto;
+  background: #fff;
+  border-radius: 16px;
+  padding: 20px;
+  box-shadow: 0 15px 60px #10291a55;
+}
+.payment {
+  border: 1px solid #e0e6db;
+  border-radius: 10px;
+  padding: 10px;
+}
+.payment-fields {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr 1fr;
+  gap: 7px;
+  margin-top: 8px;
+}
+.toast {
+  position: fixed;
+  z-index: 20;
+  bottom: 18px;
+  right: 18px;
+  left: auto;
+  max-width: calc(100% - 36px);
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  background: #e4f2de;
+  color: #234632;
+  padding: 8px 12px;
+  border-radius: 10px;
+  box-shadow: 0 6px 20px #152b1726;
+}
+.error {
+  color: #8c302a;
+}
+.toast.error {
+  background: #ffeae6;
+}
+.help-list {
+  list-style: disc;
+  padding-left: 21px;
+  margin-top: 12px;
+}
+.help-list li {
+  margin: 7px 0;
+}
+.login {
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.login-cover {
+  background: radial-gradient(
+    ellipse at 10% 90%,
+    #395742,
+    var(--color-pine) 65%
+  );
+  color: #fff;
+  padding: clamp(24px, 6vw, 75px);
+  display: grid;
+  align-content: space-between;
+  gap: 50px;
+}
+.login-cover .eyebrow {
+  color: var(--pos-accent);
+  display: block;
+}
+.login-main {
+  display: grid;
+  place-items: center;
+  padding: 25px;
+}
+.login-main form {
+  width: min(100%, 350px);
+  margin: 0;
+}
+.loading {
+  padding: 35px;
+}
